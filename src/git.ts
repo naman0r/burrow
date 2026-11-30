@@ -1,0 +1,123 @@
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { HOME } from "./db.ts";
+
+const MAX_BUFFER = 256 * 1024 * 1024;
+
+function git(gitDir: string, args: string[]): string {
+  return execFileSync("git", ["--git-dir", gitDir, "-c", "core.quotePath=false", ...args], {
+    encoding: "utf8",
+    maxBuffer: MAX_BUFFER,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+// Clone and fetch can take minutes on big repos, so git's progress goes straight to stderr.
+function gitLoud(args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn("git", args, { stdio: ["ignore", 2, "inherit"] });
+    child.on("error", reject);
+    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`git ${args[0]} exited ${code}`))));
+  });
+}
+
+export async function ensureClone(repo: string): Promise<string> {
+  const gitDir = join(HOME, "repos", `${repo}.git`);
+  if (!existsSync(gitDir)) {
+    mkdirSync(dirname(gitDir), { recursive: true });
+    await gitLoud(["clone", "--bare", `https://github.com/${repo}.git`, gitDir]);
+  }
+  const branch = defaultBranch(gitDir);
+  await gitLoud([
+    "--git-dir", gitDir, "fetch", "origin",
+    `+refs/heads/${branch}:refs/heads/${branch}`,
+    "+refs/pull/*/head:refs/pull/*/head",
+  ]);
+  return gitDir;
+}
+
+export function defaultBranch(gitDir: string): string {
+  return git(gitDir, ["symbolic-ref", "--short", "HEAD"]).trim();
+}
+
+function hasCommit(gitDir: string, oid: string): boolean {
+  try {
+    git(gitDir, ["cat-file", "-e", `${oid}^{commit}`]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function changedNear(
+  gitDir: string,
+  fromOid: string,
+  toOid: string,
+  path: string,
+  line: number,
+  radius = 5,
+): boolean | null {
+  if (!hasCommit(gitDir, fromOid) || !hasCommit(gitDir, toOid)) return null;
+  return hunksTouch(git(gitDir, ["diff", "--no-renames", "-U0", fromOid, toOid, "--", path]), line, radius);
+}
+
+// Without rename detection a rename shows up as a deletion of the old path, which counts as touched.
+export function hunksTouch(diff: string, line: number, radius: number): boolean {
+  if (/^(deleted file mode|\+\+\+ \/dev\/null)/m.test(diff)) return true;
+  const lo = line - radius;
+  const hi = line + radius;
+  for (const m of diff.matchAll(/^@@ -(\d+)(?:,(\d+))? /gm)) {
+    const start = Number(m[1]);
+    const count = m[2] === undefined ? 1 : Number(m[2]);
+    // A pure insertion (count 0) sits just after old line `start`.
+    const end = count === 0 ? start : start + count - 1;
+    if (start <= hi && end >= lo) return true;
+  }
+  return false;
+}
+
+export function showFile(gitDir: string, ref: string, path: string): string | null {
+  try {
+    return git(gitDir, ["show", `${ref}:${path}`]);
+  } catch {
+    return null;
+  }
+}
+
+export function fileHistory(
+  gitDir: string,
+  ref: string,
+  pathspecs: string[],
+): { oid: string; date: string; file: string; added: string }[] {
+  const out = git(gitDir, [
+    "log", "--reverse", "--no-renames", "--no-color", "-p", "-U0", "--format=%x01%H %cI", ref, "--", ...pathspecs,
+  ]);
+  const result: { oid: string; date: string; file: string; added: string }[] = [];
+  let oid = "";
+  let date = "";
+  let file = "";
+  let added: string[] = [];
+  let inHeader = false;
+  const flush = () => {
+    if (file && added.join("").trim()) result.push({ oid, date, file, added: added.join("\n") });
+    file = "";
+    added = [];
+  };
+  for (const l of out.split("\n")) {
+    if (l.startsWith("\x01")) {
+      flush();
+      [oid, date] = l.slice(1).split(" ");
+    } else if (l.startsWith("diff --git ")) {
+      flush();
+      inHeader = true;
+    } else if (inHeader) {
+      if (l.startsWith("+++ ")) file = l === "+++ /dev/null" ? "" : l.slice(6);
+      else if (l.startsWith("@@")) inHeader = false;
+    } else if (l.startsWith("+")) {
+      added.push(l.slice(1));
+    }
+  }
+  flush();
+  return result;
+}
