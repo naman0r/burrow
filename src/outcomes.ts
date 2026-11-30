@@ -81,7 +81,8 @@ export async function runOutcomes(repo: string, opts: Opts & { fresh?: boolean }
       }
     }
     if (!d) {
-      const diff = f.original_commit_oid && f.head_oid && f.path && line != null
+      // Only for silent threads: with replies to read, the diff made Jev less decisive on the labeled set.
+      const diff = !replies.length && !prAfter.length && f.original_commit_oid && f.head_oid && f.path && line != null
         ? git!.diffNear(gitDir, f.original_commit_oid, f.head_oid, f.path, line)
         : null;
       const state = {

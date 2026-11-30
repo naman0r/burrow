@@ -64,12 +64,15 @@ export async function runEval(repo: string, deps: Deps = {}): Promise<void> {
 
   const pct = (xs: typeof scored) => `${((100 * xs.filter((x) => x.outcome === x.predicted).length) / xs.length).toFixed(1)}% (${xs.filter((x) => x.outcome === x.predicted).length}/${xs.length})`;
   const sources = [...new Set(scored.map((x) => x.source))].sort();
+  const committed = scored.filter((x) => x.predicted !== "unknown");
   const wrong = scored.filter((x) => x.outcome !== x.predicted);
 
   const md = [
     `# Outcome eval for ${repo}`,
     "",
     `Overall accuracy: ${pct(scored)}${labels.length > scored.length ? `. ${labels.length - scored.length} labels had no prediction and were skipped.` : ""}`,
+    "",
+    `When burrow commits to an answer (not unknown): ${committed.length ? pct(committed) : "n/a"}, abstaining on ${scored.length - committed.length} of ${scored.length}.`,
     "",
     "## By source",
     "",
