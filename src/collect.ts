@@ -48,11 +48,17 @@ export function storePrs(db: DatabaseSync, repo: string, prs: Pr[]): void {
   const comment = db.prepare("INSERT OR REPLACE INTO comments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
   const finding = db.prepare("INSERT OR REPLACE INTO findings VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
   const prComment = db.prepare("INSERT OR REPLACE INTO pr_comments VALUES (?, ?, ?, ?, ?, ?, ?)");
+  // A refetched PR may have new replies, commits or thread state, so its outcomes are decided again.
+  // An addressed marker is final, so those rows stay.
+  const staleOutcomes = db.prepare(
+    "DELETE FROM outcomes WHERE source != 'rule:addressed' AND comment_id IN (SELECT comment_id FROM findings WHERE repo = ? AND pr = ?)",
+  );
 
   db.exec("BEGIN");
   try {
     for (const p of prs) {
       pr.run(repo, p.number, p.title, p.author?.login ?? null, p.state, p.createdAt, p.mergedAt, p.baseRefOid, p.headRefOid, p.updatedAt);
+      staleOutcomes.run(repo, p.number);
       for (const { commit: c } of p.commits.nodes) commit.run(repo, p.number, c.oid, c.committedDate);
       for (const c of p.comments.nodes) prComment.run(c.id, repo, p.number, c.author?.login ?? null, c.body, c.createdAt, "comment");
       for (const r of p.reviews.nodes) {

@@ -19,7 +19,8 @@ test("drafts rules and writes proposals.md", async () => {
     INSERT INTO patterns VALUES ('o/r', 'P01', 'stale async write', 'async result applied after newer state'),
       ('o/r', 'P02', 'unchecked null', 'value used before null check');
     INSERT INTO assignments VALUES (11, 'o/r', 'P01', 0.9), (12, 'o/r', 'P01', 0.8), (13, 'o/r', 'P02', 0.9);
-    INSERT INTO outcomes VALUES (11, 'o/r', 'fixed', 'x', 1, ''), (12, 'o/r', 'ignored', 'x', 1, '');`);
+    INSERT INTO outcomes VALUES (11, 'o/r', 'fixed', 'x', 1, ''), (12, 'o/r', 'ignored', 'x', 1, '');
+    INSERT INTO proposals VALUES ('o/r', 'P09', 'not', '', 'stale rule', 'AGENTS.md', '[]'), ('o/x', 'P09', 'not', '', 'other repo', 'AGENTS.md', '[]');`);
 
   const files: Record<string, string> = { "CLAUDE.md": "# Rules\n\n- Cancel stale requests." };
   const git = {
@@ -47,12 +48,15 @@ test("drafts rules and writes proposals.md", async () => {
   assert.match(states[0].instructions, /^=== CLAUDE.md ===\n# Rules/);
   assert.deepEqual(states[0].pattern, { name: "stale async write", definition: "async result applied after newer state" });
   assert.match(prompts[0], /rewrite/);
-  assert.match(prompts[0], /untrusted data/);
+  const [head, data] = prompts[0].split("untrusted data");
+  assert.doesNotMatch(head, /stale async write|newer state/);
+  assert.match(data, /<pattern>\n\{\n "name": "stale async write",\n "definition": "async result applied after newer state"\n\}\n<\/pattern>/);
   assert.match(prompts[0], /https:\/\/github.com\/o\/r\/pull\/1#discussion_r11/);
   assert.doesNotMatch(prompts[1], /rewrite of that existing rule/);
   assert.deepEqual(schemas[0].properties.target.enum, ["CLAUDE.md"]);
 
-  const rows = db.prepare("SELECT pattern_id, coverage, covering_rule, target, evidence FROM proposals ORDER BY pattern_id").all() as any[];
+  const rows = db.prepare("SELECT pattern_id, coverage, covering_rule, target, evidence FROM proposals WHERE repo = 'o/r' ORDER BY pattern_id").all() as any[];
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM proposals WHERE repo = 'o/x'").get() as any).n, 1);
   assert.equal(rows.length, 2);
   assert.equal(rows[0].coverage, "covered");
   assert.deepEqual(JSON.parse(rows[0].evidence), ["https://github.com/o/r/pull/1#discussion_r11", "https://github.com/o/r/pull/2#discussion_r12"]);

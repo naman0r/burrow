@@ -2,8 +2,21 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { HOME } from "./db.ts";
+import { githubToken } from "./github.ts";
 
 const MAX_BUFFER = 256 * 1024 * 1024;
+
+// Passed per command rather than stored in the clone's config, so the token never lands on disk.
+// Without a token, public repos still clone anonymously.
+function auth(): string[] {
+  let token: string;
+  try {
+    token = githubToken();
+  } catch {
+    return [];
+  }
+  return ["-c", `http.extraheader=AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`];
+}
 
 function git(gitDir: string, args: string[]): string {
   return execFileSync("git", ["--git-dir", gitDir, "-c", "core.quotePath=false", ...args], {
@@ -14,11 +27,11 @@ function git(gitDir: string, args: string[]): string {
 }
 
 // Clone and fetch can take minutes on big repos, so git's progress goes straight to stderr.
-function gitLoud(args: string[]): Promise<void> {
+function gitLoud(name: string, args: string[]): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn("git", args, { stdio: ["ignore", 2, "inherit"] });
+    const child = spawn("git", [...auth(), ...args], { stdio: ["ignore", 2, "inherit"] });
     child.on("error", reject);
-    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`git ${args[0]} exited ${code}`))));
+    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`git ${name} exited ${code}`))));
   });
 }
 
@@ -26,10 +39,10 @@ export async function ensureClone(repo: string): Promise<string> {
   const gitDir = join(HOME, "repos", `${repo}.git`);
   if (!existsSync(gitDir)) {
     mkdirSync(dirname(gitDir), { recursive: true });
-    await gitLoud(["clone", "--bare", `https://github.com/${repo}.git`, gitDir]);
+    await gitLoud("clone", ["clone", "--bare", `https://github.com/${repo}.git`, gitDir]);
   }
   const branch = defaultBranch(gitDir);
-  await gitLoud([
+  await gitLoud("fetch", [
     "--git-dir", gitDir, "fetch", "origin",
     `+refs/heads/${branch}:refs/heads/${branch}`,
     "+refs/pull/*/head:refs/pull/*/head",
@@ -75,7 +88,7 @@ export function changedNear(
   radius = 5,
 ): boolean | null {
   const have = (oid: string) =>
-    haveCommit(oid, (o) => hasCommit(gitDir, o), (o) => git(gitDir, ["fetch", "-q", "origin", o]));
+    haveCommit(oid, (o) => hasCommit(gitDir, o), (o) => git(gitDir, [...auth(), "fetch", "-q", "origin", o]));
   if (!have(fromOid) || !have(toOid)) return null;
   return hunksTouch(git(gitDir, ["diff", "--no-renames", "-U0", fromOid, toOid, "--", path]), line, radius);
 }

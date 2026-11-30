@@ -52,6 +52,7 @@ runs:
         node "${{ github.action_path }}/src/cli.ts" report "${{ inputs.repo }}"
 
     - uses: actions/upload-artifact@v4
+      if: always()
       with:
         name: burrow-report
         path: .burrow/out
@@ -61,5 +62,15 @@ runs:
       env:
         GH_TOKEN: ${{ inputs.github-token }}
       run: |
-        dir=".burrow/out/$(echo '${{ inputs.repo }}' | tr '/' '_' | sed 's/_/__/')"
-        gh issue create -R "${{ inputs.repo }}" --title "Burrow: rule proposals for $(date +%Y-%m)" --body-file "$dir/proposals.md"
+        r='${{ inputs.repo }}'; dir=".burrow/out/${r/\//__}"
+        if ! grep -q '^## ' "$dir/proposals.md" 2>/dev/null; then
+          echo "No proposals this run; no issue."
+          exit 0
+        fi
+        title="Burrow: rule proposals for $(date +%Y-%m)"
+        n=$(gh issue list -R "$r" --state open --search "\"$title\" in:title" --json number,title --jq "map(select(.title == \"$title\")) | .[0].number // empty")
+        if [ -n "$n" ]; then
+          gh issue edit "$n" -R "$r" --body-file "$dir/proposals.md"
+        else
+          gh issue create -R "$r" --title "$title" --body-file "$dir/proposals.md"
+        fi

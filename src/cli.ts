@@ -50,11 +50,16 @@ if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
   process.exit(1);
 }
 
-const opts = {
-  jevCap: Number(values["jev-cap"]),
-  codexCap: Number(values["codex-cap"]),
-  top: Number(values.top),
+const num = (flag: "jev-cap" | "codex-cap" | "top") => {
+  const v = values[flag];
+  const n = Number(v);
+  if (!v.trim() || !Number.isFinite(n) || n < 0) {
+    console.error(`--${flag} must be a finite non-negative number, got "${v}".`);
+    process.exit(1);
+  }
+  return n;
 };
+const opts = { jevCap: num("jev-cap"), codexCap: num("codex-cap"), top: num("top") };
 
 const commands: Record<string, () => Promise<unknown>> = {
   collect: async () => (await import("./collect.ts")).collect(repo, { full: values.full }),
@@ -68,7 +73,13 @@ const commands: Record<string, () => Promise<unknown>> = {
   analyze: async () => {
     for (const step of ["collect", "outcomes", "patterns", "propose", "report"]) {
       console.log(`\n== ${step}`);
-      await commands[step]();
+      try {
+        await commands[step]();
+      } catch (err) {
+        // A spent budget stops that step; later steps still run on what is stored.
+        if (!(err instanceof BudgetExceeded)) throw err;
+        console.error(err.message);
+      }
     }
   },
 };
@@ -78,6 +89,12 @@ if (!run) {
   console.error(`Unknown command: ${command}\n\n${USAGE}`);
   process.exit(1);
 }
+
+// Imported after .env loads, since db.ts and codex.ts read the environment at import time.
+const { BudgetExceeded, setJevBudget } = await import("./jev.ts");
+// Set once per process so the caps hold across every step of analyze.
+setJevBudget(opts.jevCap, (await import("./db.ts")).openDb());
+(await import("./codex.ts")).setCodexBudget(opts.codexCap);
 
 try {
   await run();

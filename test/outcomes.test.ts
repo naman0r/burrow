@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { openDb } from "../src/db.ts";
-import { BudgetExceeded } from "../src/jev.ts";
+import { BudgetExceeded, setJevBudget } from "../src/jev.ts";
 import { runOutcomes } from "../src/outcomes.ts";
 
 const opts = { jevCap: 1, codexCap: 1, top: 1 };
@@ -108,4 +108,20 @@ test("saves finished outcomes before rethrowing BudgetExceeded", async () => {
   const git = { ensureClone: async () => "/g", changedNear: () => null };
   await assert.rejects(runOutcomes("o/r", opts, { db, decide, git }), BudgetExceeded);
   assert.deepEqual(outcomes(db), { 1: "fixed/rule:addressed" });
+});
+
+test("keeps the Jev budget the CLI set instead of resetting it per step", async (t) => {
+  const { fetch, env } = { fetch: globalThis.fetch, env: process.env.TYPESAFE_API_KEY };
+  t.after(() => {
+    globalThis.fetch = fetch;
+    if (env === undefined) delete process.env.TYPESAFE_API_KEY;
+    else process.env.TYPESAFE_API_KEY = env;
+    setJevBudget(3);
+  });
+  process.env.TYPESAFE_API_KEY = "made-up";
+  globalThis.fetch = (async () => { throw new Error("network used"); }) as typeof globalThis.fetch;
+  setJevBudget(0);
+  const db = seed([{ id: 1, replies: [["bob", "no"]] }]);
+  const git = { ensureClone: async () => "/g", changedNear: () => null };
+  await assert.rejects(runOutcomes("o/r", { jevCap: 5, codexCap: 1, top: 1 }, { db, git }), BudgetExceeded);
 });

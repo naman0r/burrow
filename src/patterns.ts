@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openDb, outDir } from "./db.ts";
-import { BudgetExceeded, decide, setJevBudget } from "./jev.ts";
-import { codexJson, setCodexBudget } from "./codex.ts";
+import { BudgetExceeded, decide } from "./jev.ts";
+import { codexJson } from "./codex.ts";
 import type { Opts, Pattern, PatternScore } from "./types.ts";
 
 type Deps = { db?: DatabaseSync; decide?: typeof decide; codexJson?: typeof codexJson };
@@ -48,8 +48,6 @@ export async function runPatterns(repo: string, opts: Opts, deps: Deps = {}): Pr
   const db = deps.db ?? openDb();
   const ask = deps.decide ?? decide;
   const codex = deps.codexJson ?? codexJson;
-  setJevBudget(opts.jevCap, db);
-  setCodexBudget(opts.codexCap);
 
   const findings = db.prepare(`
     SELECT comment_id, severity, category, title, description, fix_instruction, path
@@ -70,16 +68,21 @@ export async function runPatterns(repo: string, opts: Opts, deps: Deps = {}): Pr
     const cache: Record<string, Proposed["patterns"]> = existsSync(cacheFile) ? JSON.parse(readFileSync(cacheFile, "utf8")) : {};
     const chunks = Array.from({ length: n }, (_, i) => lines.slice(i * size, (i + 1) * size).join("\n"));
     let finished = 0;
-    await Promise.all(chunks.map(async (chunk, i) => {
-      const key = createHash("sha256").update(chunk).digest("hex");
-      if (!cache[key]) {
-        const out = await codex<Proposed>(
-          `You are grouping code review findings into recurring defect patterns.\n\n${WHAT}\n\nPropose 15 to 30 patterns that recur across the findings below. For each, list in example_ids up to 5 comment ids of findings that are instances of it. Each line is: comment_id | severity | category | title | fix instruction.\n\n${UNTRUSTED}\n\n<findings>\n${chunk}\n</findings>`,
-          SCHEMA);
-        cache[key] = out.patterns;
-        writeFileSync(cacheFile, JSON.stringify(cache));
+    let nextChunk = 0;
+    // At most 4 Codex processes at once; each is a full agent session.
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      while (nextChunk < chunks.length) {
+        const chunk = chunks[nextChunk++];
+        const key = createHash("sha256").update(chunk).digest("hex");
+        if (!cache[key]) {
+          const out = await codex<Proposed>(
+            `You are grouping code review findings into recurring defect patterns.\n\n${WHAT}\n\nPropose 15 to 30 patterns that recur across the findings below. For each, list in example_ids up to 5 comment ids of findings that are instances of it. Each line is: comment_id | severity | category | title | fix instruction.\n\n${UNTRUSTED}\n\n<findings>\n${chunk}\n</findings>`,
+            SCHEMA);
+          cache[key] = out.patterns;
+          writeFileSync(cacheFile, JSON.stringify(cache));
+        }
+        console.error(`pattern chunk ${++finished} of ${n} done`);
       }
-      console.error(`pattern chunk ${++finished} of ${n} done`);
     }));
     let found: Proposed["patterns"] = chunks.flatMap((c) => cache[createHash("sha256").update(c).digest("hex")]);
     if (n > 1) {
@@ -93,6 +96,7 @@ export async function runPatterns(repo: string, opts: Opts, deps: Deps = {}): Pr
     for (const p of patterns) ins.run(repo, p.id, p.name, p.definition);
   }
 
+  // The one place pattern text (derived from review findings) enters Jev instructions: choice criteria can only be text.
   const criteria: Record<string, string> = Object.fromEntries(patterns.map((p) => [p.id, `${p.name}: ${p.definition}`]));
   criteria.none = "Fits none of these patterns";
   const todo = db.prepare(`

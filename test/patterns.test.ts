@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { openDb } from "../src/db.ts";
 import { BudgetExceeded, type Answer, type Question } from "../src/jev.ts";
 import { runPatterns, scorePatterns } from "../src/patterns.ts";
+import { setCodexBudget } from "../src/codex.ts";
 
 const opts = { jevCap: 1, codexCap: 10, top: 5 };
 
@@ -90,4 +91,18 @@ test("scorePatterns computes stats and rank", () => {
   assert.equal(p2.id, "P02");
   assert.equal(p2.fixRate, null);
   assert.equal(p2.rank, 2);
+});
+
+test("keeps the Codex call cap the CLI set instead of resetting it per step", async (t) => {
+  const path = process.env.PATH;
+  t.after(() => {
+    process.env.PATH = path;
+    setCodexBudget(40);
+  });
+  // Without codex on PATH a reset cap fails with a spawn error instead of BudgetExceeded.
+  process.env.PATH = "";
+  setCodexBudget(0);
+  const db = openDb(":memory:");
+  seed(db, 2);
+  await assert.rejects(runPatterns("o/r", { ...opts, codexCap: 10 }, { db, decide: async () => choose("P01", 0.9) }), BudgetExceeded);
 });

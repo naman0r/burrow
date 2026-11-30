@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { openDb } from "./db.ts";
-import { BudgetExceeded, decide, jevSpent, setJevBudget } from "./jev.ts";
+import { BudgetExceeded, decide, jevSpent } from "./jev.ts";
 import type { Opts, Outcome } from "./types.ts";
 
 const BOTS = new Set(["coderabbitai", "chatgpt-codex-connector", "copilot-pull-request-reviewer", "Copilot", "github-actions"]);
@@ -30,7 +30,6 @@ const CRITERIA = {
 export async function runOutcomes(repo: string, opts: Opts & { fresh?: boolean }, deps: Deps = {}): Promise<void> {
   const db = deps.db ?? openDb();
   const ask = deps.decide ?? decide;
-  setJevBudget(opts.jevCap, db);
   if (opts.fresh) db.prepare("DELETE FROM outcomes WHERE repo = ?").run(repo);
 
   const rows = db.prepare(`

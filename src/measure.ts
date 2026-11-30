@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { openDb, outDir } from "./db.ts";
-import { BudgetExceeded, decide, setJevBudget, type Question } from "./jev.ts";
+import { BudgetExceeded, decide, type Question } from "./jev.ts";
 import { defaultBranch, ensureClone, fileHistory } from "./git.ts";
 import type { Opts, Pattern } from "./types.ts";
 
@@ -10,6 +10,7 @@ const PATHSPECS = ["*AGENTS.md", "*CLAUDE.md", ".coderabbit.yaml", ".cursorrules
 const MATCH = 0.7;
 const MAX_DAYS = 90;
 const DAY = 86_400_000;
+const CODERABBIT = "('coderabbitai', 'coderabbitai[bot]')";
 
 type Deps = {
   db: DatabaseSync;
@@ -35,7 +36,6 @@ type MeasureRow = {
 export async function runMeasure(repo: string, opts: Opts, deps: Partial<Deps> = {}): Promise<void> {
   const d: Deps = { decide, ensureClone, defaultBranch, fileHistory, ...deps, db: deps.db ?? openDb() };
   const { db } = d;
-  setJevBudget(opts.jevCap, db);
 
   const patterns = db.prepare("SELECT id, name, definition FROM patterns WHERE repo = ?").all(repo) as Pattern[];
   if (!patterns.length) {
@@ -49,23 +49,28 @@ export async function runMeasure(repo: string, opts: Opts, deps: Partial<Deps> =
     (db.prepare("SELECT DISTINCT commit_oid, file FROM rule_events WHERE repo = ?").all(repo) as { commit_oid: string; file: string }[])
       .map((r) => `${r.commit_oid}\0${r.file}`),
   );
+  // Pattern text came from review findings, so it goes in state and the instructions only point at it.
   const questions: Record<string, Question> = {};
+  const statePatterns: Record<string, { name: string; definition: string }> = {};
   patterns.forEach((p, i) => {
+    statePatterns[`p${i}`] = { name: p.name, definition: p.definition };
     questions[`p${i}`] = {
       type: "noul",
-      instructions: `Does this added instruction text tell the developer or reviewer how to avoid this mistake: ${p.name}: ${p.definition}?`,
+      instructions: `Does the added instruction text in the state tell the developer or reviewer how to avoid the mistake described in state.patterns.p${i}?`,
     };
   });
   const insert = db.prepare("INSERT OR REPLACE INTO rule_events VALUES (?, ?, ?, ?, ?, ?)");
   let stopped = false;
-  await Promise.all(
+  const results = await Promise.allSettled(
     history
       .filter((h) => !seen.has(`${h.oid}\0${h.file}`))
       .map(async (h) => {
         if (stopped) return;
+        // %cI keeps the committer's offset; UTC makes dates sort and compare as strings.
+        const date = new Date(h.date).toISOString();
         let answers;
         try {
-          answers = await d.decide({ file: h.file, added_text: h.added.slice(0, 8000) }, questions);
+          answers = await d.decide({ file: h.file, added_text: h.added.slice(0, 8000), patterns: statePatterns }, questions);
         } catch (err) {
           if (!(err instanceof BudgetExceeded)) throw err;
           if (!stopped) console.error(err.message);
@@ -74,10 +79,10 @@ export async function runMeasure(repo: string, opts: Opts, deps: Partial<Deps> =
         }
         patterns.forEach((p, i) => {
           const a = answers[`p${i}`];
-          if (a?.type === "noul" && a.noul >= MATCH) insert.run(repo, h.oid, h.date, h.file, p.id, a.noul);
+          if (a?.type === "noul" && a.noul >= MATCH) insert.run(repo, h.oid, date, h.file, p.id, a.noul);
         });
         // Sentinel: marks the commit as checked so a commit that matched nothing is not asked again.
-        insert.run(repo, h.oid, h.date, h.file, "", 0);
+        insert.run(repo, h.oid, date, h.file, "", 0);
       }),
   );
 
@@ -88,19 +93,30 @@ export async function runMeasure(repo: string, opts: Opts, deps: Partial<Deps> =
   writeFileSync(path, md);
   console.log(rows.length ? table : "No instruction file change matched a pattern.");
   console.log(`\nWrote ${path}`);
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed) throw failed.reason;
 }
 
 function measureRows(db: DatabaseSync, repo: string): MeasureRow[] {
-  const events = db.prepare(
+  // Normalized again on read for rows stored before dates were kept in UTC.
+  const events = (db.prepare(
     `SELECT e.pattern_id, p.name, e.commit_oid, e.committed_at FROM rule_events e
      JOIN patterns p ON p.repo = e.repo AND p.id = e.pattern_id
-     WHERE e.repo = ? AND e.pattern_id != '' ORDER BY e.committed_at`,
-  ).all(repo) as { pattern_id: string; name: string; commit_oid: string; committed_at: string }[];
+     WHERE e.repo = ? AND e.pattern_id != ''`,
+  ).all(repo) as { pattern_id: string; name: string; commit_oid: string; committed_at: string }[])
+    .map((e) => ({ ...e, committed_at: new Date(e.committed_at).toISOString() }))
+    .sort((a, b) => a.committed_at.localeCompare(b.committed_at));
   const findings = db.prepare(
-    `SELECT f.pr, f.created_at, a.pattern_id FROM findings f
+    `SELECT f.created_at, a.pattern_id FROM findings f
      LEFT JOIN assignments a ON a.comment_id = f.comment_id
      WHERE f.repo = ? AND f.reviewer = 'coderabbit'`,
-  ).all(repo) as { pr: number; created_at: string; pattern_id: string | null }[];
+  ).all(repo) as { created_at: string; pattern_id: string | null }[];
+  // The rate's denominator counts every PR CodeRabbit commented on, not only PRs it left findings on.
+  const reviewed = (db.prepare(
+    `SELECT p.created_at FROM prs p WHERE p.repo = ? AND (
+       EXISTS (SELECT 1 FROM comments c WHERE c.repo = p.repo AND c.pr = p.number AND c.author IN ${CODERABBIT})
+       OR EXISTS (SELECT 1 FROM pr_comments c WHERE c.repo = p.repo AND c.pr = p.number AND c.author IN ${CODERABBIT}))`,
+  ).all(repo) as { created_at: string }[]).map((p) => Date.parse(p.created_at));
   const times = findings.map((f) => Date.parse(f.created_at));
   const first = times.reduce((a, b) => Math.min(a, b), Infinity);
   const last = times.reduce((a, b) => Math.max(a, b), -Infinity);
@@ -119,9 +135,9 @@ function measureRows(db: DatabaseSync, repo: string): MeasureRow[] {
     if (span > 0) {
       // Before is [D - span, D), after is [D, D + span]; both ends closed so the first and last findings count.
       const count = (lo: number, hi: number, closed: boolean): Window => {
-        const inside = findings.filter((_, i) => times[i] >= lo && (closed ? times[i] <= hi : times[i] < hi));
-        const prs = new Set(inside.map((f) => f.pr)).size;
-        const n = inside.filter((f) => f.pattern_id === e.pattern_id).length;
+        const within = (t: number) => t >= lo && (closed ? t <= hi : t < hi);
+        const prs = reviewed.filter(within).length;
+        const n = findings.filter((f, i) => within(times[i]) && f.pattern_id === e.pattern_id).length;
         return { findings: n, prs, rate: prs ? (n / prs) * 10 : null };
       };
       row.days = Math.round(span / DAY);

@@ -44,7 +44,7 @@ test("writes each section from its data", async () => {
   assert.match(md, /CodeRabbit severity: (major|minor) 1 \(50%\)/);
   assert.match(md, /1 \(50%\) are unknown/);
   assert.match(md, /\| rule:addressed \| 1 \| 50% \|/);
-  assert.match(md, /1 of 3 findings \(33%\) belong to a pattern/);
+  assert.match(md, /1 of 2 CodeRabbit findings \(50%\) belong to a pattern/);
   assert.match(md, /\| Missing null check \| 1 \| 1 \| 2025-02-01 \| 2025-02-01 \| 100% \| 50% \| src\/ \|/);
   assert.match(md, /- Missing null check: uncovered, target AGENTS\.md/);
   assert.match(md, /## Measurement[\s\S]*\| a \|[\s\S]*### How to read this/);

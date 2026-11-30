@@ -70,10 +70,12 @@ export async function runReport(repo: string, deps: Partial<Deps> = {}): Promise
     const assigned = (db.prepare(
       `SELECT COUNT(*) AS n FROM assignments a JOIN patterns p ON p.repo = a.repo AND p.id = a.pattern_id WHERE a.repo = ?`,
     ).get(repo) as { n: number }).n;
+    // Only CodeRabbit findings are grouped into patterns.
+    const grouped = (db.prepare("SELECT COUNT(*) AS n FROM findings WHERE repo = ? AND reviewer = 'coderabbit'").get(repo) as { n: number }).n;
     out.push([
       "## Recurring patterns",
       "",
-      `${assigned} of ${total} findings (${pct(assigned, total)}) belong to a pattern.`,
+      `${assigned} of ${grouped} CodeRabbit findings (${pct(assigned, grouped)}) belong to a pattern.`,
       "",
       "| Pattern | Findings | PRs | First seen | Last seen | Major share | Fix rate | Top dirs |",
       "| --- | --- | --- | --- | --- | --- | --- | --- |",

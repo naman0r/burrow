@@ -17,12 +17,16 @@ function seed() {
   db.prepare("INSERT INTO patterns VALUES (?, 'p1', 'Missing null check', 'Dereferences a value that can be null')").run(REPO);
   db.prepare("INSERT INTO patterns VALUES (?, 'p2', 'Leaky handle', 'Opens a file and never closes it')").run(REPO);
   const add = db.prepare("INSERT INTO findings (comment_id, repo, pr, reviewer, created_at) VALUES (?, ?, ?, 'coderabbit', ?)");
+  const addPr = db.prepare("INSERT INTO prs (repo, number, created_at) VALUES (?, ?, ?)");
+  const addComment = db.prepare("INSERT INTO comments (id, repo, pr, author, body) VALUES (?, ?, ?, 'coderabbitai', 'made-up finding')");
   const assign = db.prepare("INSERT INTO assignments VALUES (?, ?, 'p1', 0.9)");
   let id = 0;
   // 20 PRs before day 100, 20 after; p1 shows up 10 times before and 2 times after.
   for (let pr = 0; pr < 40; pr++) {
     const d = pr < 20 ? 43 + pr * 2.8 : 100 + (pr - 20) * 3;
     add.run(++id, REPO, pr, day(d));
+    addPr.run(REPO, pr, day(d));
+    addComment.run(id, REPO, pr);
     if ((pr < 20 && pr % 2 === 0) || pr === 20 || pr === 30) assign.run(id, REPO);
   }
   return db;
@@ -41,9 +45,12 @@ test("records matches and sentinels, writes the table, and does not re-ask", asy
     ensureClone: async () => "/nowhere.git",
     defaultBranch: () => "main",
     fileHistory: () => history,
-    decide: async (state: any, questions: Record<string, unknown>) => {
+    decide: async (state: any, questions: Record<string, any>) => {
       calls++;
       assert.equal(Object.keys(questions).length, 2);
+      assert.deepEqual(state.patterns.p0, { name: "Missing null check", definition: "Dereferences a value that can be null" });
+      for (const q of Object.values(questions)) assert.doesNotMatch(q.instructions, /null|Leaky|handle/);
+      assert.match(questions.p1.instructions, /state\.patterns\.p1/);
       const hit = state.added_text.includes("null");
       return { p0: { type: "noul", noul: hit ? 0.9 : 0.1 }, p1: { type: "noul", noul: 0.2 } } as any;
     },
@@ -73,4 +80,40 @@ test("flags small samples", async () => {
     decide: async () => ({ p0: { type: "noul", noul: 0.95 }, p1: { type: "noul", noul: 0 } }) as any,
   });
   assert.match(readFileSync(join(outDir(REPO), "measure.md"), "utf8"), /small sample \|/);
+});
+
+const deps = (db: ReturnType<typeof seed>, h: typeof history) => ({
+  db,
+  ensureClone: async () => "/nowhere.git",
+  defaultBranch: () => "main",
+  fileHistory: () => h,
+  decide: async () => ({ p0: { type: "noul", noul: 0.95 }, p1: { type: "noul", noul: 0 } }) as any,
+});
+
+test("counts every PR CodeRabbit commented on, by PR creation date", async () => {
+  const db = seed();
+  const pr = db.prepare("INSERT INTO prs (repo, number, created_at) VALUES (?, ?, ?)");
+  const note = db.prepare("INSERT INTO pr_comments VALUES (?, ?, ?, ?, 'made-up summary', ?, 'review')");
+  // 20 reviewed PRs with no findings inside the before window.
+  for (let n = 100; n < 120; n++) {
+    pr.run(REPO, n, day(n - 50));
+    note.run(`R${n}`, REPO, n, "coderabbitai[bot]", day(n - 49));
+  }
+  pr.run(REPO, 200, day(60));
+  note.run("R200", REPO, 200, "dev", day(60));
+  pr.run(REPO, 201, day(10));
+  note.run("R201", REPO, 201, "coderabbitai", day(10));
+  await runMeasure(REPO, opts, deps(db, [history[0]]));
+  assert.match(readFileSync(join(outDir(REPO), "measure.md"), "utf8"), /\| 10 \/ 40 \/ 2\.5 \| 2 \/ 20 \/ 1\.0 \| -60% \|/);
+});
+
+test("stores commit dates in UTC and takes the earliest instant, not the earliest string", async () => {
+  const db = seed();
+  await runMeasure(REPO, opts, deps(db, [
+    { oid: "c".repeat(40), date: "2025-04-11T23:00:00-05:00", file: "AGENTS.md", added: "Check for null." },
+    { oid: "d".repeat(40), date: "2025-04-12T01:00:00+00:00", file: "AGENTS.md", added: "Null again." },
+  ]));
+  const stored = db.prepare("SELECT commit_oid, committed_at FROM rule_events WHERE pattern_id = 'p1' ORDER BY commit_oid").all() as any[];
+  assert.deepEqual(stored.map((r) => r.committed_at), ["2025-04-12T04:00:00.000Z", "2025-04-12T01:00:00.000Z"]);
+  assert.match(readFileSync(join(outDir(REPO), "measure.md"), "utf8"), /\| Missing null check \| ddddddd \(2025-04-12\) \|/);
 });

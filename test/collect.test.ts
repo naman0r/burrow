@@ -190,3 +190,13 @@ test("storePrs upserts without duplicates", { skip: !existsSync(new URL("../src/
   assert.ok(n("SELECT COUNT(*) AS n FROM findings WHERE comment_id = 11") === 0);
   assert.ok(n("SELECT COUNT(*) AS n FROM findings") <= 1);
 });
+
+test("storePrs clears a refetched PR's outcomes except addressed ones", { skip: !existsSync(new URL("../src/parse.ts", import.meta.url)) }, async () => {
+  const { storePrs } = await import("../src/collect.ts");
+  const db = openDb(":memory:");
+  db.exec(`INSERT INTO findings (comment_id, repo, pr) VALUES (1, 'o/r', 5), (2, 'o/r', 5), (3, 'o/r', 6), (4, 'x/y', 5);
+    INSERT INTO outcomes VALUES (1, 'o/r', 'ignored', 'rule:silent', 0.9, ''), (2, 'o/r', 'fixed', 'rule:addressed', 0.95, ''),
+      (3, 'o/r', 'disputed', 'jev', 0.9, ''), (4, 'x/y', 'disputed', 'jev', 0.9, '');`);
+  storePrs(db, "o/r", [pr(5, "2026-03-01T00:00:00Z", page([]))]);
+  assert.deepEqual(db.prepare("SELECT comment_id FROM outcomes ORDER BY comment_id").all().map((r: any) => r.comment_id), [2, 3, 4]);
+});
