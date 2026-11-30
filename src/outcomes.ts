@@ -9,6 +9,7 @@ export const isBot = (login: string) => login.endsWith("[bot]") || BOTS.has(logi
 type Git = {
   ensureClone(repo: string): Promise<string>;
   changedNear(gitDir: string, fromOid: string, toOid: string, path: string, line: number, radius?: number): boolean | null;
+  diffNear(gitDir: string, fromOid: string, toOid: string, path: string, line: number): string | null;
 };
 type Deps = { db?: DatabaseSync; decide?: typeof decide; git?: Git };
 
@@ -24,7 +25,7 @@ const CRITERIA = {
   fixed: "the code was changed to address it",
   disputed: "the author argued it is wrong or not worth changing, and did not change it",
   deferred: "acknowledged but postponed to later work or a follow-up issue",
-  ignored: "the replies do not engage with the finding",
+  ignored: "neither the replies nor the code changes address the finding",
 };
 
 export async function runOutcomes(repo: string, opts: Opts & { fresh?: boolean }, deps: Deps = {}): Promise<void> {
@@ -75,17 +76,21 @@ export async function runOutcomes(repo: string, opts: Opts & { fresh?: boolean }
       // A PR-level comment, such as a deferral covering several threads, leaves the call to Jev.
       else if (!prAfter.length) {
         if (f.pr_state === "OPEN") d = { outcome: "unknown", source: "rule:open", confidence: 0 };
-        // An outdated thread only says the lines moved: such findings turned out fixed, deferred or ignored.
-        else if (outdated) d = { outcome: "unknown", source: "rule:outdated", confidence: 0 };
-        else if (!resolved) d = { outcome: "ignored", source: "rule:silent", confidence: 0.9 };
+        // An outdated thread only says the lines moved, so Jev reads the nearby diff to tell a fix from an unrelated edit.
+        else if (!resolved && !outdated) d = { outcome: "ignored", source: "rule:silent", confidence: 0.9 };
       }
     }
     if (!d) {
+      const diff = f.original_commit_oid && f.head_oid && f.path && line != null
+        ? git!.diffNear(gitDir, f.original_commit_oid, f.head_oid, f.path, line)
+        : null;
       const state = {
         finding: { path: f.path, title: f.title, description: f.description.slice(0, 1000), fix_instruction: f.fix_instruction },
         replies: replies.map((r) => ({ by_pr_author: r.author === f.pr_author, body: r.body.slice(0, 1500) })),
         pr_comments_after: prAfter.map((c) => ({ by_pr_author: c.author === f.pr_author, body: c.body.slice(0, 1500) })),
         code_changed_near_comment: changed,
+        commented_line: line,
+        code_diff_near_comment: diff,
         thread_resolved: resolved,
         thread_outdated: outdated,
         pr_state: f.pr_state,
@@ -93,7 +98,7 @@ export async function runOutcomes(repo: string, opts: Opts & { fresh?: boolean }
       const { outcome } = await ask(state, {
         outcome: {
           type: "choice",
-          instructions: "A code reviewer left the finding in the state on a pull request. Using the replies and the code and thread facts in the state, decide what happened to the finding. PR-level comments may be about other findings or other topics, so count one only if it clearly refers to this finding (its file, its title, or \"these threads\").",
+          instructions: "A code reviewer left the finding in the state on a pull request. Using the replies and the code and thread facts in the state, decide what happened to the finding. code_diff_near_comment shows how the lines around commented_line changed between the reviewed commit and the pull request head; count it as a fix only if the change addresses this finding. PR-level comments may be about other findings or other topics, so count one only if it clearly refers to this finding (its file, its title, or \"these threads\").",
           criteria: CRITERIA,
         },
       });

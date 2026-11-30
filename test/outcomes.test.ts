@@ -53,12 +53,12 @@ test("applies rules in order and asks Jev only when needed", async () => {
     return { outcome: { type: "choice" as const, choice, confidence: choice === "fixed" ? 0.5 : 0.9, probabilities: {} } };
   };
   db.prepare("UPDATE comments SET original_commit_oid = 'changed' WHERE id = 2").run();
-  const git = { ensureClone: async () => "/g", changedNear: (_g: string, from: string) => from === "changed" };
+  const git = { ensureClone: async () => "/g", changedNear: (_g: string, from: string) => from === "changed", diffNear: () => "@@ -8,3 +8,3 @@\n-old\n+new\n" };
   await runOutcomes("o/r", opts, { db, decide, git });
   assert.deepEqual(outcomes(db), {
     1: "fixed/rule:addressed",
     2: "fixed/rule:diff",
-    3: "unknown/rule:outdated",
+    3: "unknown/jev",
     4: "unknown/rule:open",
     5: "ignored/rule:silent",
     6: "unknown/jev",
@@ -69,7 +69,9 @@ test("applies rules in order and asks Jev only when needed", async () => {
     11: "deferred/jev",
     12: "ignored/rule:silent",
   });
-  assert.equal(states.length, 4);
+  assert.equal(states.length, 5);
+  const s3 = states.find((s) => s.thread_outdated && !s.pr_comments_after.length);
+  assert.match(s3.code_diff_near_comment, /\+new/);
   const s11 = states.find((s) => s.pr_comments_after.length);
   assert.deepEqual(s11.pr_comments_after, [{ by_pr_author: true, body: "Keep these threads open, the setup owner will address them." }]);
   assert.equal(s11.finding.path, "a.ts");
@@ -78,7 +80,7 @@ test("applies rules in order and asks Jev only when needed", async () => {
   assert.equal(s7.code_changed_near_comment, false);
 
   await runOutcomes("o/r", opts, { db, decide, git });
-  assert.equal(states.length, 4, "already decided findings are skipped");
+  assert.equal(states.length, 5, "already decided findings are skipped");
 
   db.prepare("UPDATE threads SET is_outdated = 0 WHERE id = 't3'").run();
   await runOutcomes("o/r", { ...opts, fresh: true }, { db, decide, git });
@@ -96,7 +98,7 @@ test("keeps the latest 5 human PR comments, each cut to 1,500 chars", async () =
     state = s;
     return { outcome: { type: "choice" as const, choice: "deferred", confidence: 0.9, probabilities: {} } };
   };
-  await runOutcomes("o/r", opts, { db, decide, git: { ensureClone: async () => "/g", changedNear: () => false } });
+  await runOutcomes("o/r", opts, { db, decide, git: { ensureClone: async () => "/g", changedNear: () => false, diffNear: () => "@@ -8,3 +8,3 @@\n-old\n+new\n" } });
   assert.deepEqual(state.pr_comments_after.map((c: any) => c.body.slice(0, 6)), ["note 3", "note 4", "note 5", "note 6", "xxxxxx"]);
   assert.equal(state.pr_comments_after[4].body.length, 1500);
   assert.equal(state.pr_comments_after[0].by_pr_author, false);
@@ -105,7 +107,7 @@ test("keeps the latest 5 human PR comments, each cut to 1,500 chars", async () =
 test("saves finished outcomes before rethrowing BudgetExceeded", async () => {
   const db = seed([{ id: 1, addressed: "abc" }, { id: 2, replies: [["bob", "no"]] }]);
   const decide = async () => { throw new BudgetExceeded("cap"); };
-  const git = { ensureClone: async () => "/g", changedNear: () => null };
+  const git = { ensureClone: async () => "/g", changedNear: () => null, diffNear: () => "@@ -8,3 +8,3 @@\n-old\n+new\n" };
   await assert.rejects(runOutcomes("o/r", opts, { db, decide, git }), BudgetExceeded);
   assert.deepEqual(outcomes(db), { 1: "fixed/rule:addressed" });
 });
@@ -122,6 +124,6 @@ test("keeps the Jev budget the CLI set instead of resetting it per step", async 
   globalThis.fetch = (async () => { throw new Error("network used"); }) as typeof globalThis.fetch;
   setJevBudget(0);
   const db = seed([{ id: 1, replies: [["bob", "no"]] }]);
-  const git = { ensureClone: async () => "/g", changedNear: () => null };
+  const git = { ensureClone: async () => "/g", changedNear: () => null, diffNear: () => "@@ -8,3 +8,3 @@\n-old\n+new\n" };
   await assert.rejects(runOutcomes("o/r", { jevCap: 5, codexCap: 1, top: 1 }, { db, git }), BudgetExceeded);
 });

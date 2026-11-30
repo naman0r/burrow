@@ -93,6 +93,32 @@ export function changedNear(
   return hunksTouch(git(gitDir, ["diff", "--no-renames", "-U0", fromOid, toOid, "--", path]), line, radius);
 }
 
+// The hunks around a comment, so a model can judge whether the change actually addresses the finding.
+export function diffNear(
+  gitDir: string,
+  fromOid: string,
+  toOid: string,
+  path: string,
+  line: number,
+  radius = 25,
+  maxChars = 4000,
+): string | null {
+  const have = (oid: string) =>
+    haveCommit(oid, (o) => hasCommit(gitDir, o), (o) => git(gitDir, [...auth(), "fetch", "-q", "origin", o]));
+  if (!have(fromOid) || !have(toOid)) return null;
+  return hunksNear(git(gitDir, ["diff", "--no-renames", "-U3", fromOid, toOid, "--", path]), line, radius).slice(0, maxChars);
+}
+
+export function hunksNear(diff: string, line: number, radius: number): string {
+  if (/^(deleted file mode|\+\+\+ \/dev\/null)/m.test(diff)) return "(file deleted)";
+  return diff.split(/^(?=@@ )/m).slice(1).filter((h) => {
+    const m = /^@@ -(\d+)(?:,(\d+))? /.exec(h)!;
+    const start = Number(m[1]);
+    const end = start + Math.max(Number(m[2] ?? 1), 1) - 1;
+    return start <= line + radius && end >= line - radius;
+  }).join("");
+}
+
 // Without rename detection a rename shows up as a deletion of the old path, which counts as touched.
 export function hunksTouch(diff: string, line: number, radius: number): boolean {
   if (/^(deleted file mode|\+\+\+ \/dev\/null)/m.test(diff)) return true;
