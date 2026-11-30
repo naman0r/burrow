@@ -36,4 +36,15 @@ export type Finding = {
 
 export type Pattern = { id: string; name: string; definition: string };
 
-export type Opts = { jevCap: number; codexCap: number; top: number };
+export type PatternScore = Pattern & {
+  findings: number;
+  prs: number;
+  firstSeen: string;
+  lastSeen: string;
+  majorShare: number;
+  fixRate: number | null;
+  topDirs: string[];
+  rank: number;
+};
+
+export type Opts ={ jevCap: number; codexCap: number; top: number };
