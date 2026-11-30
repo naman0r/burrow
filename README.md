@@ -11,7 +11,7 @@ CodeRabbit catches a mistake on one pull request. A coding agent fixes it, then 
 | Pull requests | 704 | 885 |
 | CodeRabbit findings | 3,185 | 4,126 |
 | Findings in a recurring pattern | 2,326 (73%) across 40 patterns | 3,007 (73%) across 40 patterns |
-| Outcome accuracy on 50 hand-checked findings | 88.1% (94.9% when it commits to an answer) | 80.5% (82.5% when it commits to an answer) |
+| Outcome accuracy on 50 labeled findings | 88.1% (94.9% when it commits to an answer) | 80.5% (82.5% when it commits to an answer) |
 
 The most common Clawtrate pattern, "work uses a replacement context", appears in 120 pull requests. A command or retry follows the current connection or selection after the original one changed. The most common Pawtograder pattern, "implementing the same rule independently", appears in 143.
 
