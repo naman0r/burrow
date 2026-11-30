@@ -1,5 +1,7 @@
 # Burrow
 
+[burrow-reviews.vercel.app](https://burrow-reviews.vercel.app)
+
 Burrow reads a repository's CodeRabbit review history and finds the kinds of mistakes that keep coming back. It drafts rules for `AGENTS.md` or `CLAUDE.md` so coding agents stop making them, and it measures whether past rule changes reduced those findings.
 
 CodeRabbit catches a mistake on one pull request. A coding agent fixes it, then a new session makes the same mistake on the next pull request, because the agent does not remember the review. Burrow turns the reviews into instructions the agent reads before it writes code.
