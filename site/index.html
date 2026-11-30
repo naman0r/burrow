@@ -3,250 +3,163 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Burrow: stop your agents repeating the same review findings</title>
-<meta name="description" content="Burrow reads your CodeRabbit review history, finds the mistakes that keep coming back, and drafts AGENTS.md rules so coding agents stop making them.">
-<meta property="og:title" content="Burrow">
-<meta property="og:description" content="Turn the review findings that keep coming back into rules your coding agents follow.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<meta name="color-scheme" content="dark">
+<title>Burrow</title>
+<meta name="description" content="Burrow reads a repository's CodeRabbit review history, groups the findings that keep coming back, and drafts AGENTS.md rules from them.">
 <style>
   :root {
-    --bg: #0f0d0a; --fg: #ece6dc; --muted: #9a8f80; --card: #18150f; --border: #2a251d;
-    --accent: #e8a33d; --accent-ink: #1a1206; --code: #14110c; --good: #8fbf7a;
-    --sans: "Inter", ui-sans-serif, system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, monospace;
-  }
-  @media (prefers-color-scheme: light) {
-    :root { --bg: #faf7f2; --fg: #1c1914; --muted: #6e6457; --card: #ffffff; --border: #e6dfd3;
-            --accent: #b86e0a; --accent-ink: #ffffff; --code: #f3eee6; --good: #4d7a3b; }
+    --bg: #0b0b0b; --fg: #e8e8e8; --muted: #8c8c8c; --line: #232323; --panel: #121212;
+    --accent: #ff570a;
+    --sans: ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, monospace;
   }
   * { box-sizing: border-box; }
-  html { -webkit-text-size-adjust: 100%; }
-  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.6 var(--sans); }
-  a { color: inherit; }
-  code, pre { font-family: var(--mono); font-size: 0.88em; }
-  .wrap { max-width: 920px; margin: 0 auto; padding: 0 20px; }
-  nav { display: flex; justify-content: space-between; align-items: center; padding: 22px 0; }
-  .logo { font-weight: 700; letter-spacing: -0.02em; font-size: 18px; text-decoration: none; }
-  .logo span { color: var(--accent); }
-  nav a.gh { font-size: 14px; color: var(--muted); text-decoration: none; }
-  nav a.gh:hover { color: var(--fg); }
-
-  header { padding: 56px 0 40px; }
-  h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.05; letter-spacing: -0.035em; margin: 0 0 20px; max-width: 760px; }
-  h1 em { font-style: normal; color: var(--accent); }
-  .sub { font-size: 19px; color: var(--muted); max-width: 640px; margin: 0 0 30px; }
-  .cta { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
-  .cmd { display: inline-flex; align-items: center; gap: 12px; background: var(--code); border: 1px solid var(--border);
-         border-radius: 10px; padding: 12px 14px 12px 16px; font-family: var(--mono); font-size: 15px; }
-  .cmd .p { color: var(--muted); }
-  .cmd button { font: 500 13px var(--sans); background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 7px; padding: 6px 10px; cursor: pointer; }
-  .btn { font-size: 15px; font-weight: 500; text-decoration: none; padding: 12px 16px; border-radius: 10px; border: 1px solid var(--border); }
-  .btn:hover { border-color: var(--muted); }
-  .note { font-size: 13px; color: var(--muted); margin-top: 12px; }
-
-  section { padding: 56px 0; border-top: 1px solid var(--border); }
-  h2 { font-size: 28px; letter-spacing: -0.02em; margin: 0 0 10px; }
-  .lede { color: var(--muted); max-width: 660px; margin: 0 0 28px; font-size: 17px; }
-
-  .loop { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-  .step { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
-  .step small { font-family: var(--mono); color: var(--accent); font-size: 12px; }
-  .step p { margin: 6px 0 0; }
-  .gap { margin-top: 14px; border: 1px dashed var(--accent); border-radius: 12px; padding: 16px 18px; }
-  .gap b { color: var(--accent); }
-
-  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 26px; }
-  .stat { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
-  .stat b { display: block; font-size: 28px; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-  .stat span { font-size: 13px; color: var(--muted); }
-
-  table { width: 100%; border-collapse: collapse; font-size: 15px; }
-  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--border); }
-  th { font-weight: 500; color: var(--muted); font-size: 13px; }
-  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .barcell { width: 32%; }
-  .bar { height: 8px; border-radius: 4px; background: var(--accent); opacity: 0.85; }
-  .tablewrap { overflow-x: auto; }
-
-  .proposal { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 22px; }
-  .proposal .meta { font-family: var(--mono); font-size: 13px; color: var(--muted); margin-bottom: 8px; }
-  .proposal h3 { margin: 0 0 8px; font-size: 19px; }
-  .proposal blockquote { margin: 14px 0; padding: 14px 16px; background: var(--code); border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; }
-  .proposal .ev { font-size: 14px; color: var(--muted); }
-
-  .stages { display: grid; gap: 10px; counter-reset: s; }
-  .stage { display: grid; grid-template-columns: 120px 1fr; gap: 16px; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
-  .stage b { font-family: var(--mono); font-weight: 500; }
-  .stage b::before { counter-increment: s; content: counter(s) ". "; color: var(--muted); }
-  .stage p { margin: 0; color: var(--muted); }
-  .tag { display: inline-block; font-size: 12px; border: 1px solid var(--border); border-radius: 999px; padding: 0 8px; margin-right: 4px; color: var(--fg); }
-
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-  .box { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
-  .box h3 { margin: 0 0 8px; font-size: 17px; }
-  .box p, .box li { color: var(--muted); }
-  .box ul { margin: 0; padding-left: 18px; }
-  pre { background: var(--code); border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; margin: 0 0 14px; line-height: 1.55; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.65 var(--sans); }
+  main { max-width: 720px; margin: 0 auto; padding: 56px 20px 80px; }
+  a { color: var(--fg); text-decoration-color: var(--muted); text-underline-offset: 3px; }
+  a:hover { color: var(--accent); text-decoration-color: var(--accent); }
+  code, pre { font-family: var(--mono); font-size: 13px; }
+  h1 { font-size: 22px; font-weight: 600; margin: 0 0 12px; }
+  h1 span { color: var(--accent); }
+  h2 { font-size: 13px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 56px 0 16px; }
+  p { margin: 0 0 14px; }
+  .muted { color: var(--muted); }
+  .links { display: flex; gap: 18px; font-size: 14px; margin-top: 18px; }
+  pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; overflow-x: auto; margin: 0 0 14px; }
   pre .c { color: var(--muted); }
-  .big { font-size: 40px; font-weight: 700; letter-spacing: -0.03em; color: var(--accent); }
 
-  footer { padding: 40px 0 60px; border-top: 1px solid var(--border); color: var(--muted); font-size: 14px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+  /* Data flow */
+  .flow { border: 1px solid var(--line); border-radius: 6px; padding: 20px; background: var(--panel); }
+  .row { display: grid; grid-template-columns: 1fr 24px 1.3fr 24px 1fr; align-items: center; }
+  .node { border: 1px solid var(--line); border-radius: 4px; padding: 8px 10px; font-size: 13px; background: var(--bg); }
+  .node b { display: block; font-family: var(--mono); font-weight: 500; font-size: 13px; }
+  .node small { color: var(--muted); font-size: 12px; line-height: 1.4; display: block; }
+  .stage { border-color: var(--accent); }
+  .stage b { color: var(--accent); }
+  .arrow { text-align: center; color: var(--muted); font-size: 13px; }
+  .down { display: grid; grid-template-columns: 1fr 24px 1.3fr 24px 1fr; }
+  .down div:nth-child(3) { text-align: center; color: var(--muted); font-size: 13px; line-height: 22px; }
+  .blank { visibility: hidden; }
+  .key { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 16px; }
+  .key i { font-style: normal; font-family: var(--mono); color: var(--fg); }
 
-  @media (max-width: 720px) {
-    .loop, .two { grid-template-columns: 1fr; }
-    .stats { grid-template-columns: 1fr 1fr; }
-    .stage { grid-template-columns: 1fr; gap: 4px; }
-    .barcell { display: none; }
-    header { padding-top: 28px; }
-    .cmd { font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 14px; }
+  td, th { text-align: left; padding: 7px 0; border-bottom: 1px solid var(--line); }
+  th { font-weight: 400; color: var(--muted); font-size: 13px; }
+  td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; padding-left: 12px; white-space: nowrap; }
+  .rule { border-left: 2px solid var(--accent); padding: 2px 0 2px 14px; margin: 0 0 14px; }
+  ul { margin: 0 0 14px; padding-left: 18px; }
+  li { margin: 4px 0; }
+  footer { margin-top: 64px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+
+  @media (max-width: 600px) {
+    main { padding-top: 36px; }
+    .row, .down { grid-template-columns: 1fr; }
+    .row .arrow { transform: rotate(90deg); line-height: 22px; }
+    .down { display: none; }
+    .blank { display: none; }
+    .row { gap: 0; margin-bottom: 18px; }
   }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <nav>
-    <a class="logo" href="#">burrow<span>.</span></a>
-    <a class="gh" href="https://github.com/naman0r/burrow">GitHub &rarr;</a>
-  </nav>
+<main>
+  <h1>burrow<span>.</span></h1>
+  <p>Burrow reads a repository's CodeRabbit review history, groups the findings that keep coming back, and drafts <code>AGENTS.md</code> rules from them. It also checks whether past changes to <code>AGENTS.md</code> were followed by fewer findings of the same kind.</p>
+  <div class="links">
+    <a href="https://github.com/naman0r/burrow">GitHub</a>
+    <a href="#install">Install</a>
+    <a href="#flow">How it works</a>
+  </div>
 
-  <header>
-    <h1>Your reviewer keeps catching the same bugs. <em>Make your agents stop writing them.</em></h1>
-    <p class="sub">Burrow reads a repository's CodeRabbit review history, finds the kinds of mistakes that keep coming back, and drafts rules for <code>AGENTS.md</code> so the next coding agent session starts with them.</p>
-    <div class="cta">
-      <div class="cmd"><span><span class="p">$ </span>brew install naman0r/tap/burrow &amp;&amp; burrow demo</span><button id="copy" type="button">Copy</button></div>
-      <a class="btn" href="https://github.com/naman0r/burrow">View source</a>
-    </div>
-    <p class="note">The demo needs no keys. It writes a sample report from made-up data.</p>
-  </header>
+  <h2>Why I built it</h2>
+  <p>I work on <a href="https://github.com/sidebandstudio/clawtrate">Clawtrate</a>, where coding agents write most of the code and CodeRabbit reviews every pull request. The agents fixed what CodeRabbit flagged. Then a new session made the same kind of mistake in the next pull request, because nothing from the earlier review reached it. CodeRabbit reads <code>AGENTS.md</code> when it reviews. Nothing was writing what it found back into that file for the agents to read before they start.</p>
 
-  <section>
-    <h2>The loop that never closes</h2>
-    <p class="lede">AI review catches a mistake on one pull request. The coding agent fixes it. The next session has no memory of the review and makes the same kind of mistake on the next pull request.</p>
-    <div class="loop">
-      <div class="step"><small>01</small><p>An agent writes code and opens a pull request.</p></div>
-      <div class="step"><small>02</small><p>CodeRabbit flags a bug. The agent fixes it.</p></div>
-      <div class="step"><small>03</small><p>A new session starts fresh and repeats the mistake elsewhere.</p></div>
+  <h2 id="flow">Data flow</h2>
+  <div class="flow">
+    <div class="row">
+      <div class="node"><b>GitHub</b><small>PRs, review threads, replies, commits</small></div>
+      <div class="arrow">&rarr;</div>
+      <div class="node stage"><b>collect</b><small>Parses each CodeRabbit comment: severity, category, title, fix instruction</small></div>
+      <div class="arrow">&rarr;</div>
+      <div class="node"><b>SQLite</b><small>Local file in .burrow/</small></div>
     </div>
-    <div class="gap"><b>The missing step.</b> CodeRabbit already reads <code>AGENTS.md</code> as review guidelines. Burrow writes the other direction: what the reviewer keeps finding goes back into the file the coding agent reads before it writes anything.</div>
-  </section>
+    <div class="down"><div></div><div></div><div>&darr;</div><div></div><div></div></div>
+    <div class="row">
+      <div class="node"><b>git diff</b><small>Lines near each comment</small></div>
+      <div class="arrow">&rarr;</div>
+      <div class="node stage"><b>outcomes</b><small>Rules for clear cases. Jev reads replies and diffs for the rest: fixed, disputed, deferred or ignored</small></div>
+      <div class="arrow blank">&rarr;</div>
+      <div class="node blank"></div>
+    </div>
+    <div class="down"><div></div><div></div><div>&darr;</div><div></div><div></div></div>
+    <div class="row">
+      <div class="node"><b>Codex</b><small>Proposes 40 defect patterns from all finding titles</small></div>
+      <div class="arrow">&rarr;</div>
+      <div class="node stage"><b>patterns</b><small>Jev puts each finding into one pattern or none. Code counts PRs and severity</small></div>
+      <div class="arrow">&rarr;</div>
+      <div class="node"><b>report.md</b><small>Top patterns, outcomes, fix rates</small></div>
+    </div>
+    <div class="down"><div></div><div></div><div>&darr;</div><div></div><div></div></div>
+    <div class="row">
+      <div class="node"><b>AGENTS.md</b><small>Current instructions</small></div>
+      <div class="arrow">&rarr;</div>
+      <div class="node stage"><b>propose</b><small>Jev checks if a rule already covers the pattern. Codex drafts a new rule or a rewrite</small></div>
+      <div class="arrow">&rarr;</div>
+      <div class="node"><b>proposals.md</b><small>Rules with links to the review threads behind them</small></div>
+    </div>
+    <div class="down"><div></div><div></div><div>&darr;</div><div></div><div></div></div>
+    <div class="row">
+      <div class="node"><b>git log</b><small>Every past change to AGENTS.md and CLAUDE.md</small></div>
+      <div class="arrow">&rarr;</div>
+      <div class="node stage"><b>measure</b><small>Jev matches each change to patterns. Code compares the rate before and after</small></div>
+      <div class="arrow">&rarr;</div>
+      <div class="node"><b>measure.md</b><small>Findings per 10 PRs, before and after</small></div>
+    </div>
+    <div class="key"><span><i>Jev</i> typed decisions with a probability</span><span><i>Codex</i> writes pattern names and rules</span><span><i>code</i> parsing, diffs, counting</span></div>
+  </div>
 
-  <section>
-    <h2>What it found on a real repository</h2>
-    <p class="lede">Clawtrate is an open-source desktop app built mostly by coding agents, with CodeRabbit reviewing every pull request. Burrow read all of it.</p>
-    <div class="stats">
-      <div class="stat"><b>704</b><span>pull requests in 12 days</span></div>
-      <div class="stat"><b>3,185</b><span>CodeRabbit findings</span></div>
-      <div class="stat"><b>73%</b><span>fit one of 40 recurring patterns</span></div>
-      <div class="stat"><b>120</b><span>PRs share the top pattern</span></div>
-    </div>
-    <div class="tablewrap">
-    <table>
-      <thead><tr><th>Recurring pattern</th><th class="n">Findings</th><th class="n">PRs</th><th class="barcell"></th><th class="n">Fixed</th></tr></thead>
-      <tbody>
-        <tr><td>Work uses a replacement context</td><td class="n">287</td><td class="n">120</td><td class="barcell"><div class="bar" style="width:100%"></div></td><td class="n">79%</td></tr>
-        <tr><td>Documentation promises behavior the code cannot establish</td><td class="n">207</td><td class="n">99</td><td class="barcell"><div class="bar" style="width:83%"></div></td><td class="n">87%</td></tr>
-        <tr><td>Test passes under the wrong behavior</td><td class="n">170</td><td class="n">94</td><td class="barcell"><div class="bar" style="width:78%"></div></td><td class="n">90%</td></tr>
-        <tr><td>Incomplete read treated as conclusive</td><td class="n">118</td><td class="n">81</td><td class="barcell"><div class="bar" style="width:68%"></div></td><td class="n">80%</td></tr>
-        <tr><td>Dispatch bypasses the current guard</td><td class="n">102</td><td class="n">71</td><td class="barcell"><div class="bar" style="width:59%"></div></td><td class="n">81%</td></tr>
-        <tr><td>Outcome reported before verification</td><td class="n">100</td><td class="n">65</td><td class="barcell"><div class="bar" style="width:54%"></div></td><td class="n">71%</td></tr>
-        <tr><td>Superseded result overwrites newer state</td><td class="n">80</td><td class="n">59</td><td class="barcell"><div class="bar" style="width:49%"></div></td><td class="n">83%</td></tr>
-        <tr><td>Dependent work assumes a prerequisite is ready</td><td class="n">72</td><td class="n">54</td><td class="barcell"><div class="bar" style="width:45%"></div></td><td class="n">91%</td></tr>
-      </tbody>
-    </table>
-    </div>
-    <p class="note">The agents fixed most findings. They still kept making the same kinds of mistake, PR after PR. A second, larger open-source repository showed the same shape: 4,126 findings, 73% in 40 patterns.</p>
-  </section>
+  <h2>Why a System One model</h2>
+  <p>Almost every model call Burrow makes is a decision from a fixed list. Was this finding fixed, disputed, deferred or ignored? Which of 40 patterns is it? Does this <code>AGENTS.md</code> passage address this pattern? A chat model would write a sentence that I'd then have to parse. <a href="https://docs.typesafe.ai">Jev</a> returns the choice and its probability as typed data.</p>
+  <p>That fits the job in two ways. It's cheap: Jev charges only for input, $0.042 per million tokens, with output free. On Clawtrate, about 5,400 decisions come to roughly $0.47. And the probability is usable: an answer below 0.6 confidence becomes "unknown" instead of a guess. Codex, the generative model, runs about 22 times per repository, only where text has to be written.</p>
 
-  <section>
-    <h2>A rule it drafted</h2>
-    <p class="lede">For each top pattern, Burrow checks whether the existing instructions already cover it, then drafts a rule a person can paste in, with the review threads behind it.</p>
-    <div class="proposal">
-      <div class="meta">118 findings &middot; 81 PRs &middot; existing coverage: none &middot; target: AGENTS.md</div>
-      <h3>Incomplete read treated as conclusive</h3>
-      <p>A failed, malformed, or partial read is used to infer absence, stop collecting results, or mark data as fresh.</p>
-      <blockquote>Treat only an explicit missing result or a valid read with enough coverage to establish absence as missing or empty. Stop collecting results or mark data fresh only after a valid read covers everything that decision needs. Keep failed, malformed or incomplete reads inconclusive wherever evidence is missing, preserve prior data as stale, block writes that depend on the missing data, and leave the read open to retry.</blockquote>
-      <p class="ev">Each proposal links five real review threads as evidence. Burrow never edits your repository.</p>
-    </div>
-  </section>
+  <h2>Results on Clawtrate</h2>
+  <table>
+    <tr><th>Pull requests, in 12 days</th><td class="n">704</td></tr>
+    <tr><th>CodeRabbit findings</th><td class="n">3,185</td></tr>
+    <tr><th>Findings in one of 40 patterns</th><td class="n">73%</td></tr>
+    <tr><th>Outcome accuracy on 50 labeled findings</th><td class="n">88%</td></tr>
+  </table>
+  <table>
+    <tr><th>Most common patterns</th><th class="n">Findings</th><th class="n">PRs</th></tr>
+    <tr><td>Work uses a replacement context</td><td class="n">287</td><td class="n">120</td></tr>
+    <tr><td>Documentation promises behavior the code cannot establish</td><td class="n">207</td><td class="n">99</td></tr>
+    <tr><td>Test passes under the wrong behavior</td><td class="n">170</td><td class="n">94</td></tr>
+    <tr><td>Incomplete read treated as conclusive</td><td class="n">118</td><td class="n">81</td></tr>
+    <tr><td>Dispatch bypasses the current guard</td><td class="n">102</td><td class="n">71</td></tr>
+  </table>
+  <p class="muted">A second repository with 4,126 findings had the same share in patterns, 73%, and 80% outcome accuracy.</p>
+  <p>One drafted rule, for "incomplete read treated as conclusive" (118 findings, no existing rule):</p>
+  <p class="rule">Treat only an explicit missing result or a valid read with enough coverage to establish absence as missing or empty. Stop collecting results or mark data fresh only after a valid read covers everything that decision needs.</p>
 
-  <section>
-    <h2>How it works</h2>
-    <p class="lede">Plain code handles facts and counting. <a href="https://docs.typesafe.ai">Jev</a> makes typed decisions with a probability. The Codex CLI writes the text. Everything stays in a local SQLite file.</p>
-    <div class="stages">
-      <div class="stage"><b>collect</b><p><span class="tag">code</span> Pull requests, review threads, replies, PR comments and commits from GitHub, plus a local clone. A parser reads severity, category, title and fix instruction from each CodeRabbit comment.</p></div>
-      <div class="stage"><b>outcomes</b><p><span class="tag">code</span><span class="tag">Jev</span> Rules settle the clear cases ("Addressed in commit", code changed at the line, silence on a merged PR). Jev reads the replies and nearby diff for the rest and picks fixed, disputed, deferred or ignored.</p></div>
-      <div class="stage"><b>patterns</b><p><span class="tag">Codex</span><span class="tag">Jev</span> Codex reads every finding's title and fix instruction and proposes specific defect patterns. Jev puts each finding into one of them, or none.</p></div>
-      <div class="stage"><b>propose</b><p><span class="tag">Jev</span><span class="tag">Codex</span> Jev checks whether the instruction files already cover each top pattern. Codex drafts a new rule, or rewrites an existing one that isn't working.</p></div>
-      <div class="stage"><b>measure</b><p><span class="tag">code</span><span class="tag">Jev</span> Reads the git history of <code>AGENTS.md</code> and <code>CLAUDE.md</code> and compares each pattern's rate before and after a rule landed.</p></div>
-    </div>
-  </section>
-
-  <section>
-    <div class="two">
-      <div class="box">
-        <h3>Cost</h3>
-        <div class="big">$0.14</div>
-        <p>in Jev per 1,000 findings, about 3,300 input tokens each. A full Clawtrate run costs under $0.50. Codex runs on your own ChatGPT plan or API key.</p>
-      </div>
-      <div class="box">
-        <h3>Accuracy, honestly</h3>
-        <div class="big">80 to 88%</div>
-        <p>agreement on what happened to each finding, against 50 findings per repository labeled with cited evidence. Low-confidence cases come back as unknown instead of a guess.</p>
-      </div>
-    </div>
-  </section>
-
-  <section>
-    <h2>Run it on your repository</h2>
-    <p class="lede">You need Homebrew, the GitHub CLI and the Codex CLI logged in, and a TypeSafe API key.</p>
-<pre><span class="c"># collect, decide outcomes, find patterns, draft rules, write the report</span>
-brew install naman0r/tap/burrow
-export TYPESAFE_API_KEY=...
+  <h2 id="install">Install</h2>
+<pre>brew install naman0r/tap/burrow
+burrow demo   <span class="c"># sample report from made-up data, no keys needed</span></pre>
+  <p>For a real repository you need the GitHub CLI and the Codex CLI logged in, and a TypeSafe API key.</p>
+<pre>export TYPESAFE_API_KEY=...
 burrow analyze your-org/your-repo
+burrow measure your-org/your-repo
+<span class="c"># results in .burrow/out/your-org__your-repo/</span></pre>
+  <p>A GitHub Action runs the same steps monthly and posts the drafted rules as an issue. See the <a href="https://github.com/naman0r/burrow#github-action">README</a>.</p>
 
-<span class="c"># results</span>
-open .burrow/out/your-org__your-repo/report.md</pre>
-    <p class="lede" style="margin-bottom:12px">Or run it monthly in CI. The action posts the drafts as one issue a month.</p>
-<pre>- uses: naman0r/burrow@main
-  with:
-    typesafe-api-key: ${{ secrets.TYPESAFE_API_KEY }}
-    openai-api-key: ${{ secrets.OPENAI_API_KEY }}</pre>
-  </section>
+  <h2>Limits</h2>
+  <ul>
+    <li>It hasn't been shown yet that adding the drafted rules reduces repeat findings. The before and after numbers are correlations.</li>
+    <li>Patterns come from one Codex pass and can change between runs.</li>
+    <li>It reads CodeRabbit's comment format, which has changed before.</li>
+  </ul>
 
-  <section>
-    <div class="two">
-      <div class="box">
-        <h3>Safe by default</h3>
-        <ul>
-          <li>Review text is treated as untrusted and never placed in model instructions.</li>
-          <li>Codex runs in an empty home folder with no shell, plugins or connectors.</li>
-          <li>Spend caps on every run. Data stays on your machine.</li>
-        </ul>
-      </div>
-      <div class="box">
-        <h3>Not proven yet</h3>
-        <ul>
-          <li>Whether adding the drafted rules reduces repeats. That needs a few weeks of pull requests after the rules land.</li>
-          <li>The before-and-after numbers are correlations over time, not proof.</li>
-          <li>Patterns come from one model pass and can shift between runs.</li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
-  <footer>
-    <span>Burrow is MIT licensed. Not affiliated with CodeRabbit.</span>
-    <a href="https://github.com/naman0r/burrow">github.com/naman0r/burrow</a>
-  </footer>
-</div>
-<script>
-  const b = document.getElementById("copy");
-  b.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText("brew install naman0r/tap/burrow && burrow demo"); b.textContent = "Copied"; }
-    catch { b.textContent = "Select and copy"; }
-    setTimeout(() => (b.textContent = "Copy"), 1600);
-  });
-</script>
+  <footer>MIT &middot; <a href="https://github.com/naman0r/burrow">github.com/naman0r/burrow</a></footer>
+</main>
 </body>
 </html>
