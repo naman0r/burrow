@@ -38,13 +38,14 @@ export async function decide(
   state: unknown,
   questions: Record<string, Question>,
 ): Promise<Record<string, Answer>> {
-  if (spentUsd >= capUsd) throw new BudgetExceeded(`Jev spend reached the $${capUsd} cap; rerun with a higher --jev-cap to continue.`);
   const key = process.env.TYPESAFE_API_KEY;
   if (!key) throw new Error("TYPESAFE_API_KEY is not set. Put it in .env or the environment.");
 
   if (active >= CONCURRENCY) await new Promise<void>((r) => waiting.push(r));
   active++;
   try {
+    // Checked after the queue, so callers that queued thousands of calls at once still stop at the cap.
+    if (spentUsd >= capUsd) throw new BudgetExceeded(`Jev spend reached the $${capUsd} cap; rerun with a higher --jev-cap to continue.`);
     for (let attempt = 0; ; attempt++) {
       const res = await fetch(ENDPOINT, {
         method: "POST",
