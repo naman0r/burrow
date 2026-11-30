@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS comments (
   id INTEGER PRIMARY KEY, repo TEXT, pr INTEGER, thread_id TEXT, author TEXT, body TEXT,
   created_at TEXT, commit_oid TEXT, original_commit_oid TEXT, reply_to INTEGER, url TEXT
 );
+CREATE TABLE IF NOT EXISTS pr_comments (
+  id TEXT PRIMARY KEY, repo TEXT, pr INTEGER, author TEXT, body TEXT, created_at TEXT, kind TEXT
+);
 CREATE TABLE IF NOT EXISTS findings (
   comment_id INTEGER PRIMARY KEY, repo TEXT, pr INTEGER, thread_id TEXT,
   reviewer TEXT, format TEXT, severity TEXT, category TEXT, effort TEXT,
@@ -59,7 +62,7 @@ CREATE TABLE IF NOT EXISTS spend (
 export function openDb(path = join(HOME, "burrow.db")): DatabaseSync {
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
   const db = new DatabaseSync(path);
-  db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 30000;");
   db.exec(SCHEMA);
   return db;
 }

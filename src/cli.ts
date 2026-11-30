@@ -23,6 +23,8 @@ Options:
   --jev-cap <usd>      Stop when Jev spend reaches this (default 3)
   --codex-cap <calls>  Stop after this many Codex calls (default 40)
   --top <n>            Patterns to draft rules for (default 15)
+  --full               collect: refetch every PR instead of stopping at the first unchanged one
+  --fresh              outcomes: delete this repo's outcomes and decide them all again
   -h, --help
 `;
 
@@ -32,6 +34,8 @@ const { values, positionals } = parseArgs({
     "jev-cap": { type: "string", default: "3" },
     "codex-cap": { type: "string", default: "40" },
     top: { type: "string", default: "15" },
+    full: { type: "boolean" },
+    fresh: { type: "boolean" },
     help: { type: "boolean", short: "h" },
   },
 });
@@ -53,8 +57,8 @@ const opts = {
 };
 
 const commands: Record<string, () => Promise<unknown>> = {
-  collect: async () => (await import("./collect.ts")).collect(repo),
-  outcomes: async () => (await import("./outcomes.ts")).runOutcomes(repo, opts),
+  collect: async () => (await import("./collect.ts")).collect(repo, { full: values.full }),
+  outcomes: async () => (await import("./outcomes.ts")).runOutcomes(repo, { ...opts, fresh: values.fresh }),
   patterns: async () => (await import("./patterns.ts")).runPatterns(repo, opts),
   propose: async () => (await import("./propose.ts")).runPropose(repo, opts),
   measure: async () => (await import("./measure.ts")).runMeasure(repo, opts),

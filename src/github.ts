@@ -37,6 +37,8 @@ export type Pr = {
   headRefOid: string;
   commits: Page<{ commit: { oid: string; committedDate: string } }>;
   reviewThreads: Page<Thread>;
+  comments: Page<{ id: string; author: { login: string } | null; body: string; createdAt: string }>;
+  reviews: Page<{ id: string; author: { login: string } | null; body: string; submittedAt: string | null }>;
 };
 
 const PAGE_INFO = "pageInfo { hasNextPage endCursor }";
@@ -45,7 +47,9 @@ const COMMENTS = (after = "") => `comments(first: 100${after}) { ${PAGE_INFO} no
 const THREADS = (after = "") =>
   `reviewThreads(first: 50${after}) { ${PAGE_INFO} nodes { id path line originalLine isResolved isOutdated ${COMMENTS()} } }`;
 const COMMITS = (after = "") => `commits(first: 100${after}) { ${PAGE_INFO} nodes { commit { oid committedDate } } }`;
-const PR_FIELDS = `number title author { login } state createdAt mergedAt updatedAt baseRefOid headRefOid ${COMMITS()} ${THREADS()}`;
+const PR_COMMENTS = (after = "") => `comments(first: 50${after}) { ${PAGE_INFO} nodes { id author { login } body createdAt } }`;
+const REVIEWS = (after = "") => `reviews(first: 50${after}) { ${PAGE_INFO} nodes { id author { login } body submittedAt } }`;
+const PR_FIELDS = `number title author { login } state createdAt mergedAt updatedAt baseRefOid headRefOid ${COMMITS()} ${THREADS()} ${PR_COMMENTS()} ${REVIEWS()}`;
 
 // Bigger pages 502 on repos with thousands of threads.
 const PRS_QUERY = `query($owner: String!, $name: String!, $cursor: String) {
@@ -143,6 +147,8 @@ export async function* fetchPrs(
       pr.reviewThreads.nodes = await drain(pr.reviewThreads, (c) =>
         more(THREADS(", after: $cursor"), pr.number, c).then((p) => p.reviewThreads),
       );
+      pr.comments.nodes = await drain(pr.comments, (c) => more(PR_COMMENTS(", after: $cursor"), pr.number, c).then((p) => p.comments));
+      pr.reviews.nodes = await drain(pr.reviews, (c) => more(REVIEWS(", after: $cursor"), pr.number, c).then((p) => p.reviews));
       for (const t of pr.reviewThreads.nodes) {
         t.comments.nodes = await drain(t.comments, (c) =>
           graphql<{ node: Thread }>(THREAD_COMMENTS, { id: t.id, cursor: c }, fetchFn).then((d) => d.node.comments),

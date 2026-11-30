@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, unlinkSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { changedNear, defaultBranch, fileHistory, hunksTouch, showFile } from "../src/git.ts";
+import { changedNear, defaultBranch, fileHistory, haveCommit, hunksTouch, showFile } from "../src/git.ts";
 import { fetchPrs, graphql, type Pr } from "../src/github.ts";
 import { openDb } from "../src/db.ts";
 
@@ -21,6 +21,23 @@ test("hunksTouch checks old-file ranges against line +/- radius", () => {
   assert.equal(hunksTouch("@@ -30,0 +31,2 @@\n+a\n+b\n", 32, 1), false);
   assert.equal(hunksTouch("", 5, 5), false);
   assert.equal(hunksTouch("diff --git a/f b/f\ndeleted file mode 100644\n--- a/f\n+++ /dev/null\n", 900, 1), true);
+});
+
+test("haveCommit fetches a missing commit once, then retries", () => {
+  const present = new Set(["a"]);
+  const fetched: string[] = [];
+  const tried = new Set<string>();
+  const has = (oid: string) => present.has(oid);
+  const fetchOid = (oid: string) => {
+    fetched.push(oid);
+    if (oid === "gone") throw new Error("not our ref");
+    present.add(oid);
+  };
+  assert.equal(haveCommit("a", has, fetchOid, tried), true);
+  assert.equal(haveCommit("b", has, fetchOid, tried), true);
+  assert.equal(haveCommit("gone", has, fetchOid, tried), false);
+  assert.equal(haveCommit("gone", has, fetchOid, tried), false);
+  assert.deepEqual(fetched, ["b", "gone"]);
 });
 
 test("git helpers on a local repo", (t) => {
@@ -101,6 +118,11 @@ const pr = (number: number, updatedAt: string, threads: Pr["reviewThreads"]): Pr
   headRefOid: "b".repeat(40),
   commits: page([{ commit: { oid: "b".repeat(40), committedDate: "2026-01-01T12:00:00Z" } }]),
   reviewThreads: threads,
+  comments: page([{ id: `IC${number}`, author: { login: "dev" }, body: "made-up deferral", createdAt: "2026-01-03T00:00:00Z" }]),
+  reviews: page([
+    { id: `R${number}`, author: { login: "dev" }, body: "made-up summary", submittedAt: "2026-01-03T00:00:00Z" },
+    { id: `RE${number}`, author: { login: "dev" }, body: " ", submittedAt: "2026-01-03T00:00:00Z" },
+  ]),
 });
 
 const thread = (id: string, comments: ReturnType<typeof page<ReturnType<typeof comment>>>) => ({
@@ -120,12 +142,13 @@ function fakeFetch(handler: (query: string, vars: Record<string, unknown>) => un
 test("fetchPrs paginates PRs, threads and comments, and stops at an unchanged PR", async () => {
   const { fn, calls } = fakeFetch((query, vars) => {
     if (query.includes("node(id:")) return { node: { comments: page([comment(3, "coderabbitai", 2)]) } };
-    if (query.includes("pullRequest(number:"))
+    if (query.includes("reviewThreads(first: 50, after"))
       return { repository: { pullRequest: { reviewThreads: page([thread("T2", page([comment(4, "dev")]))]) } } };
-    const prs =
-      vars.cursor === null
-        ? page([pr(2, "2026-03-01T00:00:00Z", page([thread("T1", page([comment(2, "coderabbitai")], "c1"))], "t1"))], "p1")
-        : page([pr(1, "2026-02-01T00:00:00Z", page([]))], "p2");
+    if (query.includes("pullRequest(number:"))
+      return { repository: { pullRequest: { comments: page([{ id: "IC9", author: null, body: "more", createdAt: "2026-01-04T00:00:00Z" }]) } } };
+    const first = pr(2, "2026-03-01T00:00:00Z", page([thread("T1", page([comment(2, "coderabbitai")], "c1"))], "t1"));
+    first.comments.pageInfo = { hasNextPage: true, endCursor: "pc1" };
+    const prs = vars.cursor === null ? page([first], "p1") : page([pr(1, "2026-02-01T00:00:00Z", page([]))], "p2");
     return { repository: { pullRequests: prs } };
   });
   const pages: Pr[][] = [];
@@ -134,7 +157,8 @@ test("fetchPrs paginates PRs, threads and comments, and stops at an unchanged PR
   const [only] = pages[0];
   assert.deepEqual(only.reviewThreads.nodes.map((t) => t.id), ["T1", "T2"]);
   assert.deepEqual(only.reviewThreads.nodes[0].comments.nodes.map((c) => c.databaseId), [2, 3]);
-  assert.equal(calls.length, 4);
+  assert.deepEqual(only.comments.nodes.map((c) => c.id), ["IC2", "IC9"]);
+  assert.equal(calls.length, 5);
 });
 
 test("graphql retries a 502", async () => {
@@ -156,6 +180,13 @@ test("storePrs upserts without duplicates", { skip: !existsSync(new URL("../src/
   assert.equal(n("SELECT COUNT(*) AS n FROM commits"), 1);
   assert.equal(n("SELECT COUNT(*) AS n FROM threads"), 1);
   assert.equal(n("SELECT COUNT(*) AS n FROM comments"), 2);
+  assert.deepEqual(
+    db.prepare("SELECT id, pr, author, body, created_at, kind FROM pr_comments ORDER BY id").all().map((r) => ({ ...r })),
+    [
+      { id: "IC5", pr: 5, author: "dev", body: "made-up deferral", created_at: "2026-01-03T00:00:00Z", kind: "comment" },
+      { id: "R5", pr: 5, author: "dev", body: "made-up summary", created_at: "2026-01-03T00:00:00Z", kind: "review" },
+    ],
+  );
   assert.ok(n("SELECT COUNT(*) AS n FROM findings WHERE comment_id = 11") === 0);
   assert.ok(n("SELECT COUNT(*) AS n FROM findings") <= 1);
 });

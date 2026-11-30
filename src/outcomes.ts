@@ -13,7 +13,7 @@ type Git = {
 type Deps = { db?: DatabaseSync; decide?: typeof decide; git?: Git };
 
 type Row = {
-  comment_id: number; title: string; description: string; fix_instruction: string | null;
+  comment_id: number; pr: number; created_at: string; title: string; description: string; fix_instruction: string | null;
   addressed_commit: string | null; path: string | null; line: number | null;
   original_commit_oid: string | null; is_resolved: number | null; is_outdated: number | null;
   original_line: number | null; pr_author: string | null; pr_state: string | null; head_oid: string | null;
@@ -27,13 +27,14 @@ const CRITERIA = {
   ignored: "the replies do not engage with the finding",
 };
 
-export async function runOutcomes(repo: string, opts: Opts, deps: Deps = {}): Promise<void> {
+export async function runOutcomes(repo: string, opts: Opts & { fresh?: boolean }, deps: Deps = {}): Promise<void> {
   const db = deps.db ?? openDb();
   const ask = deps.decide ?? decide;
   setJevBudget(opts.jevCap, db);
+  if (opts.fresh) db.prepare("DELETE FROM outcomes WHERE repo = ?").run(repo);
 
   const rows = db.prepare(`
-    SELECT f.comment_id, f.title, f.description, f.fix_instruction, f.addressed_commit, f.path, f.line,
+    SELECT f.comment_id, f.pr, f.created_at, f.title, f.description, f.fix_instruction, f.addressed_commit, f.path, f.line,
            c.original_commit_oid, t.is_resolved, t.is_outdated, t.original_line,
            p.author AS pr_author, p.state AS pr_state, p.head_oid
     FROM findings f
@@ -46,6 +47,9 @@ export async function runOutcomes(repo: string, opts: Opts, deps: Deps = {}): Pr
   const git = rows.length ? (deps.git ?? ((await import("./git.ts")) as Git)) : null;
   const gitDir = git ? await git.ensureClone(repo) : "";
   const repliesOf = db.prepare("SELECT id, author, body FROM comments WHERE reply_to = ? ORDER BY created_at, id");
+  const prCommentsOf = db.prepare(
+    "SELECT id, author, body FROM pr_comments WHERE repo = ? AND pr = ? AND created_at >= ? ORDER BY created_at DESC, id DESC",
+  );
   const save = db.prepare("INSERT INTO outcomes VALUES (?, ?, ?, ?, ?, ?)");
 
   const one = async (f: Row) => {
@@ -57,24 +61,31 @@ export async function runOutcomes(repo: string, opts: Opts, deps: Deps = {}): Pr
     const resolved = !!f.is_resolved;
     const outdated = !!f.is_outdated;
     const replies = (repliesOf.all(f.comment_id) as { id: number; author: string; body: string }[]).filter((r) => !isBot(r.author));
+    const prAfter = (prCommentsOf.all(repo, f.pr, f.created_at) as { id: string; author: string | null; body: string }[])
+      .filter((c) => !isBot(c.author ?? "")).slice(0, 5).reverse();
     const evidence: Record<string, unknown> = {
       addressed_commit: f.addressed_commit, from_commit: f.original_commit_oid, to_commit: f.head_oid,
       code_changed: changed, thread_resolved: resolved, thread_outdated: outdated, pr_state: f.pr_state,
-      replies: replies.map((r) => r.id),
+      replies: replies.map((r) => r.id), pr_comments_after: prAfter.map((c) => c.id),
     };
 
     let d: Decision | null = null;
     if (f.addressed_commit) d = { outcome: "fixed", source: "rule:addressed", confidence: 0.95 };
     else if (!replies.length) {
       if (changed === true) d = { outcome: "fixed", source: "rule:diff", confidence: 0.8 };
-      else if (outdated) d = { outcome: "superseded", source: "rule:outdated", confidence: 0.7 };
-      else if (f.pr_state === "OPEN") d = { outcome: "unknown", source: "rule:open", confidence: 0 };
-      else if (!resolved) d = { outcome: "ignored", source: "rule:silent", confidence: 0.9 };
+      // A PR-level comment, such as a deferral covering several threads, leaves the call to Jev.
+      else if (!prAfter.length) {
+        if (f.pr_state === "OPEN") d = { outcome: "unknown", source: "rule:open", confidence: 0 };
+        // An outdated thread only says the lines moved: such findings turned out fixed, deferred or ignored.
+        else if (outdated) d = { outcome: "unknown", source: "rule:outdated", confidence: 0 };
+        else if (!resolved) d = { outcome: "ignored", source: "rule:silent", confidence: 0.9 };
+      }
     }
     if (!d) {
       const state = {
-        finding: { title: f.title, description: f.description.slice(0, 1000), fix_instruction: f.fix_instruction },
+        finding: { path: f.path, title: f.title, description: f.description.slice(0, 1000), fix_instruction: f.fix_instruction },
         replies: replies.map((r) => ({ by_pr_author: r.author === f.pr_author, body: r.body.slice(0, 1500) })),
+        pr_comments_after: prAfter.map((c) => ({ by_pr_author: c.author === f.pr_author, body: c.body.slice(0, 1500) })),
         code_changed_near_comment: changed,
         thread_resolved: resolved,
         thread_outdated: outdated,
@@ -83,7 +94,7 @@ export async function runOutcomes(repo: string, opts: Opts, deps: Deps = {}): Pr
       const { outcome } = await ask(state, {
         outcome: {
           type: "choice",
-          instructions: "A code reviewer left the finding in the state on a pull request. Using the replies and the code and thread facts in the state, decide what happened to the finding.",
+          instructions: "A code reviewer left the finding in the state on a pull request. Using the replies and the code and thread facts in the state, decide what happened to the finding. PR-level comments may be about other findings or other topics, so count one only if it clearly refers to this finding (its file, its title, or \"these threads\").",
           criteria: CRITERIA,
         },
       });

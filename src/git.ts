@@ -50,6 +50,22 @@ function hasCommit(gitDir: string, oid: string): boolean {
   }
 }
 
+const fetchTried = new Set<string>();
+
+// A commit whose branch was force-pushed away is missing from the clone, but GitHub still serves it by sha.
+// Each sha is fetched at most once per process so a run over many findings does not refetch dead shas.
+export function haveCommit(oid: string, has: (oid: string) => boolean, fetchOid: (oid: string) => void, tried = fetchTried): boolean {
+  if (has(oid)) return true;
+  if (tried.has(oid)) return false;
+  tried.add(oid);
+  try {
+    fetchOid(oid);
+  } catch {
+    return false;
+  }
+  return has(oid);
+}
+
 export function changedNear(
   gitDir: string,
   fromOid: string,
@@ -58,7 +74,9 @@ export function changedNear(
   line: number,
   radius = 5,
 ): boolean | null {
-  if (!hasCommit(gitDir, fromOid) || !hasCommit(gitDir, toOid)) return null;
+  const have = (oid: string) =>
+    haveCommit(oid, (o) => hasCommit(gitDir, o), (o) => git(gitDir, ["fetch", "-q", "origin", o]));
+  if (!have(fromOid) || !have(toOid)) return null;
   return hunksTouch(git(gitDir, ["diff", "--no-renames", "-U0", fromOid, toOid, "--", path]), line, radius);
 }
 

@@ -4,7 +4,7 @@ import { defaultBranch, ensureClone } from "./git.ts";
 import { fetchPrs, type Pr } from "./github.ts";
 import { parseFinding, reviewerOf } from "./parse.ts";
 
-export async function collect(repo: string): Promise<void> {
+export async function collect(repo: string, { full = false } = {}): Promise<void> {
   const db = openDb();
   const gitDir = await ensureClone(repo);
   const startedAt = new Date().toISOString();
@@ -17,6 +17,7 @@ export async function collect(repo: string): Promise<void> {
   // Also require the PR to predate the last finished collect: an interrupted run stores the
   // newest PRs first, and stopping at them would skip the older ones it never reached.
   const isUnchanged = (number: number, updatedAt: string) => {
+    if (full) return false;
     const at = stored.get(repo, number)?.updated_at as string | undefined;
     return !!at && !!prev && updatedAt <= at && updatedAt < prev;
   };
@@ -46,12 +47,17 @@ export function storePrs(db: DatabaseSync, repo: string, prs: Pr[]): void {
   const thread = db.prepare("INSERT OR REPLACE INTO threads VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
   const comment = db.prepare("INSERT OR REPLACE INTO comments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
   const finding = db.prepare("INSERT OR REPLACE INTO findings VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  const prComment = db.prepare("INSERT OR REPLACE INTO pr_comments VALUES (?, ?, ?, ?, ?, ?, ?)");
 
   db.exec("BEGIN");
   try {
     for (const p of prs) {
       pr.run(repo, p.number, p.title, p.author?.login ?? null, p.state, p.createdAt, p.mergedAt, p.baseRefOid, p.headRefOid, p.updatedAt);
       for (const { commit: c } of p.commits.nodes) commit.run(repo, p.number, c.oid, c.committedDate);
+      for (const c of p.comments.nodes) prComment.run(c.id, repo, p.number, c.author?.login ?? null, c.body, c.createdAt, "comment");
+      for (const r of p.reviews.nodes) {
+        if (r.body.trim()) prComment.run(r.id, repo, p.number, r.author?.login ?? null, r.body, r.submittedAt, "review");
+      }
       for (const t of p.reviewThreads.nodes) {
         thread.run(t.id, repo, p.number, t.path, t.line, t.originalLine, Number(t.isResolved), Number(t.isOutdated));
         for (const c of t.comments.nodes) {

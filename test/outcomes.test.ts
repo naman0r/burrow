@@ -6,7 +6,10 @@ import { runOutcomes } from "../src/outcomes.ts";
 
 const opts = { jevCap: 1, codexCap: 1, top: 1 };
 
-type F = { id: number; addressed?: string; resolved?: number; outdated?: number; state?: string; replies?: [string, string][] };
+type F = {
+  id: number; addressed?: string; resolved?: number; outdated?: number; state?: string;
+  replies?: [string, string][]; prComments?: [string, string, string][];
+};
 
 function seed(fs: F[]) {
   const db = openDb(":memory:");
@@ -14,10 +17,12 @@ function seed(fs: F[]) {
     db.prepare("INSERT INTO prs (repo, number, author, state, head_oid) VALUES ('o/r', ?, 'alice', ?, 'head')").run(f.id, f.state ?? "MERGED");
     db.prepare("INSERT INTO threads VALUES (?, 'o/r', ?, 'a.ts', 10, 10, ?, ?)").run(`t${f.id}`, f.id, f.resolved ?? 0, f.outdated ?? 0);
     db.prepare("INSERT INTO comments (id, repo, pr, thread_id, author, body, original_commit_oid) VALUES (?, 'o/r', ?, ?, 'coderabbitai', 'x', 'base')").run(f.id, f.id, `t${f.id}`);
-    db.prepare("INSERT INTO findings (comment_id, repo, pr, thread_id, reviewer, title, description, addressed_commit, path, line) VALUES (?, 'o/r', ?, ?, 'coderabbit', 'Null check', 'Guard the value', ?, 'a.ts', 10)")
+    db.prepare("INSERT INTO findings (comment_id, repo, pr, thread_id, reviewer, title, description, addressed_commit, path, line, created_at) VALUES (?, 'o/r', ?, ?, 'coderabbit', 'Null check', 'Guard the value', ?, 'a.ts', 10, '2026-01-10T00:00:00Z')")
       .run(f.id, f.id, `t${f.id}`, f.addressed ?? null);
     (f.replies ?? []).forEach(([author, body], i) =>
       db.prepare("INSERT INTO comments (id, repo, pr, thread_id, author, body, reply_to) VALUES (?, 'o/r', ?, ?, ?, ?, ?)").run(f.id * 100 + i, f.id, `t${f.id}`, author, body, f.id));
+    (f.prComments ?? []).forEach(([author, body, at], i) =>
+      db.prepare("INSERT INTO pr_comments VALUES (?, 'o/r', ?, ?, ?, ?, 'comment')").run(`pc${f.id}-${i}`, f.id, author, body, at));
   }
   return db;
 }
@@ -30,6 +35,9 @@ test("applies rules in order and asks Jev only when needed", async () => {
     { id: 1, addressed: "abc" },
     { id: 2 },
     { id: 3, outdated: 1 },
+    { id: 10, outdated: 1, state: "OPEN" },
+    { id: 11, outdated: 1, prComments: [["alice", "Keep these threads open, the setup owner will address them.", "2026-01-11T00:00:00Z"]] },
+    { id: 12, prComments: [["alice", "Old note", "2026-01-09T00:00:00Z"], ["coderabbitai[bot]", "Summary", "2026-01-11T00:00:00Z"]] },
     { id: 4, state: "OPEN" },
     { id: 5 },
     { id: 6, resolved: 1 },
@@ -41,7 +49,7 @@ test("applies rules in order and asks Jev only when needed", async () => {
   const decide = async (state: any, qs: any) => {
     states.push(state);
     assert.doesNotMatch(qs.outcome.instructions, /Not worth|Null check/);
-    const choice = state.replies[0]?.body === "Later" ? "deferred" : state.replies.length ? "disputed" : "fixed";
+    const choice = state.replies[0]?.body === "Later" || state.pr_comments_after.length ? "deferred" : state.replies.length ? "disputed" : "fixed";
     return { outcome: { type: "choice" as const, choice, confidence: choice === "fixed" ? 0.5 : 0.9, probabilities: {} } };
   };
   db.prepare("UPDATE comments SET original_commit_oid = 'changed' WHERE id = 2").run();
@@ -50,21 +58,48 @@ test("applies rules in order and asks Jev only when needed", async () => {
   assert.deepEqual(outcomes(db), {
     1: "fixed/rule:addressed",
     2: "fixed/rule:diff",
-    3: "superseded/rule:outdated",
+    3: "unknown/rule:outdated",
     4: "unknown/rule:open",
     5: "ignored/rule:silent",
     6: "unknown/jev",
     7: "disputed/jev",
     8: "ignored/rule:silent",
     9: "deferred/jev",
+    10: "unknown/rule:open",
+    11: "deferred/jev",
+    12: "ignored/rule:silent",
   });
-  assert.equal(states.length, 3);
+  assert.equal(states.length, 4);
+  const s11 = states.find((s) => s.pr_comments_after.length);
+  assert.deepEqual(s11.pr_comments_after, [{ by_pr_author: true, body: "Keep these threads open, the setup owner will address them." }]);
+  assert.equal(s11.finding.path, "a.ts");
   const s7 = states.find((s) => s.replies[0]?.body === "Not worth it here.");
   assert.deepEqual(s7.replies, [{ by_pr_author: true, body: "Not worth it here." }]);
   assert.equal(s7.code_changed_near_comment, false);
 
   await runOutcomes("o/r", opts, { db, decide, git });
-  assert.equal(states.length, 3, "already decided findings are skipped");
+  assert.equal(states.length, 4, "already decided findings are skipped");
+
+  db.prepare("UPDATE threads SET is_outdated = 0 WHERE id = 't3'").run();
+  await runOutcomes("o/r", { ...opts, fresh: true }, { db, decide, git });
+  assert.equal(states.length, 8, "fresh decides every finding again");
+  assert.equal(outcomes(db)[3], "ignored/rule:silent");
+});
+
+test("keeps the latest 5 human PR comments, each cut to 1,500 chars", async () => {
+  const at = (d: number) => `2026-01-${String(d).padStart(2, "0")}T00:00:00Z`;
+  const prComments: [string, string, string][] = Array.from({ length: 7 }, (_, i) => ["bob", `note ${i}`, at(11 + i)]);
+  prComments.push(["dependabot[bot]", "bump", at(25)], ["bob", "x".repeat(2000), at(26)]);
+  const db = seed([{ id: 1, prComments }]);
+  let state: any;
+  const decide = async (s: any) => {
+    state = s;
+    return { outcome: { type: "choice" as const, choice: "deferred", confidence: 0.9, probabilities: {} } };
+  };
+  await runOutcomes("o/r", opts, { db, decide, git: { ensureClone: async () => "/g", changedNear: () => false } });
+  assert.deepEqual(state.pr_comments_after.map((c: any) => c.body.slice(0, 6)), ["note 3", "note 4", "note 5", "note 6", "xxxxxx"]);
+  assert.equal(state.pr_comments_after[4].body.length, 1500);
+  assert.equal(state.pr_comments_after[0].by_pr_author, false);
 });
 
 test("saves finished outcomes before rethrowing BudgetExceeded", async () => {
