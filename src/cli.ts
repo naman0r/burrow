@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+import { parseArgs } from "node:util";
+import { existsSync } from "node:fs";
+
+if (existsSync(".env")) process.loadEnvFile(".env");
+
+const USAGE = `burrow: turn recurring review findings into rules your coding agents follow
+
+Usage: burrow <command> <owner/repo> [options]
+
+Commands:
+  collect    Pull PRs, review threads and commits from GitHub
+  outcomes   Decide what happened to each finding
+  patterns   Group findings into recurring patterns
+  propose    Draft AGENTS.md rules for the top patterns
+  measure    Compare pattern rates before and after instruction file changes
+  report     Write report.md
+  analyze    Run collect, outcomes, patterns, propose and report
+  sample     Pick findings for a labeled test set
+  eval       Score outcomes against labels.json
+
+Options:
+  --jev-cap <usd>      Stop when Jev spend reaches this (default 3)
+  --codex-cap <calls>  Stop after this many Codex calls (default 40)
+  --top <n>            Patterns to draft rules for (default 15)
+  -h, --help
+`;
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    "jev-cap": { type: "string", default: "3" },
+    "codex-cap": { type: "string", default: "40" },
+    top: { type: "string", default: "15" },
+    help: { type: "boolean", short: "h" },
+  },
+});
+
+const [command, repo] = positionals;
+if (values.help || !command) {
+  console.log(USAGE);
+  process.exit(0);
+}
+if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+  console.error("Give a repository as owner/name.\n\n" + USAGE);
+  process.exit(1);
+}
+
+const opts = {
+  jevCap: Number(values["jev-cap"]),
+  codexCap: Number(values["codex-cap"]),
+  top: Number(values.top),
+};
+
+const commands: Record<string, () => Promise<unknown>> = {
+  collect: async () => (await import("./collect.ts")).collect(repo),
+  outcomes: async () => (await import("./outcomes.ts")).runOutcomes(repo, opts),
+  patterns: async () => (await import("./patterns.ts")).runPatterns(repo, opts),
+  propose: async () => (await import("./propose.ts")).runPropose(repo, opts),
+  measure: async () => (await import("./measure.ts")).runMeasure(repo, opts),
+  report: async () => (await import("./report.ts")).runReport(repo),
+  sample: async () => (await import("./evaluate.ts")).runSample(repo),
+  eval: async () => (await import("./evaluate.ts")).runEval(repo),
+  analyze: async () => {
+    for (const step of ["collect", "outcomes", "patterns", "propose", "report"]) {
+      console.log(`\n== ${step}`);
+      await commands[step]();
+    }
+  },
+};
+
+const run = commands[command];
+if (!run) {
+  console.error(`Unknown command: ${command}\n\n${USAGE}`);
+  process.exit(1);
+}
+
+try {
+  await run();
+} catch (err) {
+  console.error(err instanceof Error ? err.message : err);
+  process.exit(1);
+}

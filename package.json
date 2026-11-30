@@ -1,0 +1,22 @@
+{
+  "name": "@naman0r/burrow",
+  "version": "0.1.0",
+  "description": "Turn the code review findings that keep coming back into rules your coding agents follow.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "burrow": "src/cli.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "burrow": "node src/cli.ts",
+    "test": "node --test 'test/**/*.test.ts'",
+    "typecheck": "tsc"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}
