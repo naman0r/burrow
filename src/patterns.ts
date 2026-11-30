@@ -1,5 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
-import { openDb } from "./db.ts";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { openDb, outDir } from "./db.ts";
 import { BudgetExceeded, decide, setJevBudget } from "./jev.ts";
 import { codexJson, setCodexBudget } from "./codex.ts";
 import type { Opts, Pattern, PatternScore } from "./types.ts";
@@ -62,14 +65,23 @@ export async function runPatterns(repo: string, opts: Opts, deps: Deps = {}): Pr
       [f.comment_id, f.severity, f.category, oneLine(f.title), oneLine(f.fix_instruction).slice(0, 200)].map((v) => v ?? "").join(" | "));
     const n = Math.ceil(lines.length / CHUNK);
     const size = Math.ceil(lines.length / n);
-    let found: Proposed["patterns"] = [];
-    for (let i = 0; i < n; i++) {
-      const chunk = lines.slice(i * size, (i + 1) * size);
-      const out = await codex<Proposed>(
-        `You are grouping code review findings into recurring defect patterns.\n\n${WHAT}\n\nPropose 15 to 30 patterns that recur across the findings below. For each, list in example_ids the comment ids of findings that are instances of it. Each line is: comment_id | severity | category | title | fix instruction.\n\n${UNTRUSTED}\n\n<findings>\n${chunk.join("\n")}\n</findings>`,
-        SCHEMA);
-      found.push(...out.patterns);
-    }
+    // Each chunk is cached so a run that stops partway resumes without repeating Codex calls.
+    const cacheFile = join(outDir(repo), "pattern-chunks.json");
+    const cache: Record<string, Proposed["patterns"]> = existsSync(cacheFile) ? JSON.parse(readFileSync(cacheFile, "utf8")) : {};
+    const chunks = Array.from({ length: n }, (_, i) => lines.slice(i * size, (i + 1) * size).join("\n"));
+    let finished = 0;
+    await Promise.all(chunks.map(async (chunk, i) => {
+      const key = createHash("sha256").update(chunk).digest("hex");
+      if (!cache[key]) {
+        const out = await codex<Proposed>(
+          `You are grouping code review findings into recurring defect patterns.\n\n${WHAT}\n\nPropose 15 to 30 patterns that recur across the findings below. For each, list in example_ids up to 5 comment ids of findings that are instances of it. Each line is: comment_id | severity | category | title | fix instruction.\n\n${UNTRUSTED}\n\n<findings>\n${chunk}\n</findings>`,
+          SCHEMA);
+        cache[key] = out.patterns;
+        writeFileSync(cacheFile, JSON.stringify(cache));
+      }
+      console.error(`pattern chunk ${++finished} of ${n} done`);
+    }));
+    let found: Proposed["patterns"] = chunks.flatMap((c) => cache[createHash("sha256").update(c).digest("hex")]);
     if (n > 1) {
       const out = await codex<Proposed>(
         `Several batches of code review findings were grouped into defect patterns separately, so the list below has duplicates and near duplicates. Merge them into a final list of 20 to 40 patterns, combining the example_ids of merged patterns.\n\n${WHAT}\n\n${UNTRUSTED}\n\n<patterns>\n${JSON.stringify(found)}\n</patterns>`,

@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { BudgetExceeded } from "./jev.ts";
 
 const MODEL = process.env.BURROW_CODEX_MODEL ?? "gpt-6.2-sol";
+// Grouping and drafting from given examples doesn't need deep reasoning; high effort made each call take minutes.
+const EFFORT = process.env.BURROW_CODEX_EFFORT ?? "medium";
 
 let capCalls = 40;
 let calls = 0;
@@ -24,7 +26,7 @@ export async function codexJson<T>(prompt: string, schema: object): Promise<T> {
   try {
     writeFileSync(join(dir, "schema.json"), JSON.stringify(schema));
     const args = [
-      "exec", "-m", MODEL, "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check",
+      "exec", "-m", MODEL, "-c", `model_reasoning_effort="${EFFORT}"`, "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check",
       "-C", dir, "--output-schema", join(dir, "schema.json"), "-o", join(dir, "out.json"), "-",
     ];
     await new Promise<void>((resolve, reject) => {

@@ -12,7 +12,7 @@
   },
   "scripts": {
     "burrow": "node src/cli.ts",
-    "test": "node --test 'test/**/*.test.ts'",
+    "test": "BURROW_HOME=$(mktemp -d) node --test 'test/**/*.test.ts'",
     "typecheck": "tsc"
   },
   "devDependencies": {
