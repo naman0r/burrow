@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "bin": {
-    "burrow": "dist/cli.js"
+    "burrow": "src/cli.ts"
   },
   "engines": {
     "node": ">=24"
@@ -13,20 +13,12 @@
   "scripts": {
     "burrow": "node src/cli.ts",
     "test": "BURROW_HOME=$(mktemp -d) node --test 'test/**/*.test.ts'",
-    "typecheck": "tsc",
-    "build": "rm -rf dist && tsc -p tsconfig.build.json",
-    "prepublishOnly": "npm run build && npm test"
+    "typecheck": "tsc"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "typescript": "^7.0.2"
   },
-  "files": [
-    "dist",
-    "action.yml",
-    "README.md",
-    "LICENSE"
-  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/naman0r/burrow.git"
@@ -39,8 +31,5 @@
     "agents-md",
     "claude-code",
     "codex"
-  ],
-  "publishConfig": {
-    "access": "public"
-  }
+  ]
 }

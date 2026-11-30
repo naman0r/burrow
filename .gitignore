@@ -1,4 +1,3 @@
 .env
 .burrow/
 node_modules/
-dist/

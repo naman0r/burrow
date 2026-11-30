@@ -37,7 +37,8 @@ Jev spend for every run while building this, both repositories included, was $1.
 This writes a sample report from made-up data. It needs no keys and no repository.
 
 ```sh
-npx @naman0r/burrow demo
+brew install naman0r/tap/burrow
+burrow demo
 ```
 
 ## Install and run
@@ -45,11 +46,12 @@ npx @naman0r/burrow demo
 Burrow needs Node 24 or later, the [GitHub CLI](https://cli.github.com) logged in (or `GITHUB_TOKEN`), the [Codex CLI](https://github.com/openai/codex) logged in, and a TypeSafe API key in `TYPESAFE_API_KEY` or a `.env` file in the current directory.
 
 ```sh
-npx @naman0r/burrow analyze owner/repo     # collect, outcomes, patterns, propose, report
-npx @naman0r/burrow measure owner/repo
+brew install naman0r/tap/burrow
+burrow analyze owner/repo     # collect, outcomes, patterns, propose, report
+burrow measure owner/repo
 ```
 
-To work on Burrow itself, clone it and run `node src/cli.ts` in place of `npx @naman0r/burrow`. `npm run build` compiles to `dist/` for publishing.
+To work on Burrow itself, clone it and run `node src/cli.ts` in place of `burrow`.
 
 Results land in `.burrow/out/<owner>__<repo>/`. Later runs only fetch pull requests that changed.
 

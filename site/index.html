@@ -114,7 +114,7 @@
     <h1>Your reviewer keeps catching the same bugs. <em>Make your agents stop writing them.</em></h1>
     <p class="sub">Burrow reads a repository's CodeRabbit review history, finds the kinds of mistakes that keep coming back, and drafts rules for <code>AGENTS.md</code> so the next coding agent session starts with them.</p>
     <div class="cta">
-      <div class="cmd"><span><span class="p">$ </span>npx @naman0r/burrow demo</span><button id="copy" type="button">Copy</button></div>
+      <div class="cmd"><span><span class="p">$ </span>brew install naman0r/tap/burrow &amp;&amp; burrow demo</span><button id="copy" type="button">Copy</button></div>
       <a class="btn" href="https://github.com/naman0r/burrow">View source</a>
     </div>
     <p class="note">The demo needs no keys. It writes a sample report from made-up data.</p>
@@ -199,10 +199,11 @@
 
   <section>
     <h2>Run it on your repository</h2>
-    <p class="lede">You need Node 24 or later, the GitHub CLI and the Codex CLI logged in, and a TypeSafe API key.</p>
+    <p class="lede">You need Homebrew, the GitHub CLI and the Codex CLI logged in, and a TypeSafe API key.</p>
 <pre><span class="c"># collect, decide outcomes, find patterns, draft rules, write the report</span>
+brew install naman0r/tap/burrow
 export TYPESAFE_API_KEY=...
-npx @naman0r/burrow analyze your-org/your-repo
+burrow analyze your-org/your-repo
 
 <span class="c"># results</span>
 open .burrow/out/your-org__your-repo/report.md</pre>
@@ -242,7 +243,7 @@ open .burrow/out/your-org__your-repo/report.md</pre>
 <script>
   const b = document.getElementById("copy");
   b.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText("npx @naman0r/burrow demo"); b.textContent = "Copied"; }
+    try { await navigator.clipboard.writeText("brew install naman0r/tap/burrow && burrow demo"); b.textContent = "Copied"; }
     catch { b.textContent = "Select and copy"; }
     setTimeout(() => (b.textContent = "Copy"), 1600);
   });
