@@ -1,0 +1,65 @@
+name: Burrow
+description: Find the review findings that keep coming back and draft rules for your coding agents.
+inputs:
+  typesafe-api-key:
+    description: TypeSafe API key for Jev.
+    required: true
+  openai-api-key:
+    description: OpenAI API key for the Codex CLI.
+    required: true
+  github-token:
+    description: Token that can read pull requests and open issues.
+    default: ${{ github.token }}
+  repo:
+    description: Repository to analyze, as owner/name.
+    default: ${{ github.repository }}
+  top:
+    description: How many patterns to draft rules for.
+    default: "15"
+  jev-cap:
+    description: Stop when Jev spend reaches this many US dollars.
+    default: "3"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+
+    - shell: bash
+      run: npm install -g @openai/codex
+
+    - shell: bash
+      env:
+        OPENAI_API_KEY: ${{ inputs.openai-api-key }}
+      run: printenv OPENAI_API_KEY | codex login --with-api-key
+
+    # The database makes later runs incremental: only PRs updated since the last run are fetched and decided.
+    - uses: actions/cache@v4
+      with:
+        path: .burrow
+        key: burrow-${{ inputs.repo }}-${{ github.run_id }}
+        restore-keys: burrow-${{ inputs.repo }}-
+
+    - shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        TYPESAFE_API_KEY: ${{ inputs.typesafe-api-key }}
+      run: |
+        node "${{ github.action_path }}/src/cli.ts" analyze "${{ inputs.repo }}" --top "${{ inputs.top }}" --jev-cap "${{ inputs.jev-cap }}"
+        node "${{ github.action_path }}/src/cli.ts" measure "${{ inputs.repo }}" --jev-cap "${{ inputs.jev-cap }}"
+        node "${{ github.action_path }}/src/cli.ts" report "${{ inputs.repo }}"
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: burrow-report
+        path: .burrow/out
+
+    # Proposals go into an issue, not a PR: a person decides which rules to adopt and edits the files themselves.
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        dir=".burrow/out/$(echo '${{ inputs.repo }}' | tr '/' '_' | sed 's/_/__/')"
+        gh issue create -R "${{ inputs.repo }}" --title "Burrow: rule proposals for $(date +%Y-%m)" --body-file "$dir/proposals.md"
