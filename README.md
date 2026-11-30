@@ -30,18 +30,24 @@ Jev spend for every run while building this, both repositories included, was $1.
 5. `measure` reads the git history of `AGENTS.md`, `CLAUDE.md` and similar files, asks Jev which patterns each added passage addresses, and compares each pattern's rate per 10 reviewed pull requests before and after.
 6. `report` writes `report.md` with the totals, outcomes, patterns, proposals and measurements.
 
-## Install and run
+## Try it
 
-Burrow needs Node 24 or later, the [GitHub CLI](https://cli.github.com) logged in (or `GITHUB_TOKEN`), the [Codex CLI](https://github.com/openai/codex) logged in, and a TypeSafe API key.
+This writes a sample report from made-up data. It needs no keys and no repository.
 
 ```sh
-git clone https://github.com/naman0r/burrow && cd burrow
-npm install
-echo "TYPESAFE_API_KEY=..." > .env
-
-node src/cli.ts analyze owner/repo     # collect, outcomes, patterns, propose, report
-node src/cli.ts measure owner/repo
+npx @naman0r/burrow demo
 ```
+
+## Install and run
+
+Burrow needs Node 24 or later, the [GitHub CLI](https://cli.github.com) logged in (or `GITHUB_TOKEN`), the [Codex CLI](https://github.com/openai/codex) logged in, and a TypeSafe API key in `TYPESAFE_API_KEY` or a `.env` file in the current directory.
+
+```sh
+npx @naman0r/burrow analyze owner/repo     # collect, outcomes, patterns, propose, report
+npx @naman0r/burrow measure owner/repo
+```
+
+To work on Burrow itself, clone it and run `node src/cli.ts` in place of `npx @naman0r/burrow`. `npm run build` compiles to `dist/` for publishing.
 
 Results land in `.burrow/out/<owner>__<repo>/`. Later runs only fetch pull requests that changed.
 

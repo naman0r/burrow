@@ -18,6 +18,7 @@ Commands:
   analyze    Run collect, outcomes, patterns, propose and report
   sample     Pick findings for a labeled test set
   eval       Score outcomes against labels.json
+  demo       Write a sample report from made-up data (no keys or repository needed)
 
 Options:
   --jev-cap <usd>      Stop when Jev spend reaches this (default 3)
@@ -43,6 +44,10 @@ const { values, positionals } = parseArgs({
 const [command, repo] = positionals;
 if (values.help || !command) {
   console.log(USAGE);
+  process.exit(0);
+}
+if (command === "demo") {
+  await (await import("./demo.ts")).runDemo();
   process.exit(0);
 }
 if (!repo || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
