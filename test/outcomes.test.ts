@@ -84,7 +84,7 @@ test("applies rules in order and asks Jev only when needed", async () => {
 
   db.prepare("UPDATE threads SET is_outdated = 0 WHERE id = 't3'").run();
   await runOutcomes("o/r", { ...opts, fresh: true }, { db, decide, git });
-  assert.equal(states.length, 8, "fresh decides every finding again");
+  assert.equal(states.length, 9, "fresh decides every finding again");
   assert.equal(outcomes(db)[3], "ignored/rule:silent");
 });
 
