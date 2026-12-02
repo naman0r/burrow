@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { Reviewer } from "./types.ts";
 
 export const HOME = process.env.BURROW_HOME ?? ".burrow";
 
@@ -21,7 +22,7 @@ CREATE TABLE IF NOT EXISTS commits (
 );
 CREATE TABLE IF NOT EXISTS threads (
   id TEXT PRIMARY KEY, repo TEXT, pr INTEGER, path TEXT, line INTEGER, original_line INTEGER,
-  is_resolved INTEGER, is_outdated INTEGER
+  is_resolved INTEGER, is_outdated INTEGER, resolved_by TEXT
 );
 CREATE TABLE IF NOT EXISTS comments (
   id INTEGER PRIMARY KEY, repo TEXT, pr INTEGER, thread_id TEXT, author TEXT, body TEXT,
@@ -64,7 +65,15 @@ export function openDb(path = join(HOME, "burrow.db")): DatabaseSync {
   const db = new DatabaseSync(path);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 30000;");
   db.exec(SCHEMA);
+  // Databases created before resolved_by existed keep their old threads table under CREATE IF NOT EXISTS.
+  const cols = db.prepare("PRAGMA table_info(threads)").all() as { name: string }[];
+  if (!cols.some((c) => c.name === "resolved_by")) db.exec("ALTER TABLE threads ADD COLUMN resolved_by TEXT");
   return db;
+}
+
+// An SQL condition and its params limiting `column` to the selected reviewers; none selected means all.
+export function reviewerIn(column: string, reviewers: Reviewer[] = []): [string, string[]] {
+  return reviewers.length ? [`${column} IN (${reviewers.map(() => "?").join(", ")})`, reviewers] : ["1 = 1", []];
 }
 
 export function outDir(repo: string): string {

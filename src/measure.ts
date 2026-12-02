@@ -1,16 +1,20 @@
 import type { DatabaseSync } from "node:sqlite";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { openDb, outDir } from "./db.ts";
+import { openDb, outDir, reviewerIn } from "./db.ts";
 import { BudgetExceeded, decide, type Question } from "./jev.ts";
 import { defaultBranch, ensureClone, fileHistory } from "./git.ts";
-import type { Opts, Pattern } from "./types.ts";
+import { REVIEWERS, reviewerLogins } from "./reviewers.ts";
+import type { Opts, Pattern, Reviewer } from "./types.ts";
 
-const PATHSPECS = ["*AGENTS.md", "*CLAUDE.md", ".coderabbit.yaml", ".cursorrules", ".github/copilot-instructions.md"];
+// Copilot's instructionFile names a placeholder (<slug>), which the glob here stands in for.
+export const PATHSPECS = [...new Set([
+  "*AGENTS.md", "*CLAUDE.md", "REVIEW.md", ".cursorrules", ".github/instructions/*.instructions.md",
+  ...Object.values(REVIEWERS).flatMap((r) => [...r.configFiles, r.instructionFile]).filter((f): f is string => !!f && !f.includes("<")),
+])];
 const MATCH = 0.7;
 const MAX_DAYS = 90;
 const DAY = 86_400_000;
-const CODERABBIT = "('coderabbitai', 'coderabbitai[bot]')";
 
 type Deps = {
   db: DatabaseSync;
@@ -31,6 +35,7 @@ type MeasureRow = {
   after: Window | null;
   change: number | null;
   small: boolean;
+  outside: boolean;
 };
 
 export async function runMeasure(repo: string, opts: Opts, deps: Partial<Deps> = {}): Promise<void> {
@@ -86,9 +91,9 @@ export async function runMeasure(repo: string, opts: Opts, deps: Partial<Deps> =
       }),
   );
 
-  const rows = measureRows(db, repo);
+  const rows = measureRows(db, repo, opts.reviewers);
   const table = renderTable(rows);
-  const md = `# Rule changes and finding rates for ${repo}\n\n${rows.length ? table : "No instruction file change matched a pattern."}\n\n## How to read this\n\nEach row takes the first commit that added an instruction about a pattern, then compares an equal stretch of time before and after it. Rate is pattern findings per 10 PRs that CodeRabbit reviewed. This shows correlation over time, not cause: the code, the team and the reviewer all changed too. Rows flagged small sample are only suggestive.\n`;
+  const md = `# Rule changes and finding rates for ${repo}\n\n${rows.length ? table : "No instruction file change matched a pattern."}\n\n## How to read this\n\nEach row takes the first commit that added an instruction about a pattern while the pattern was still being found, then compares an equal stretch of time before and after it. Rows flagged rule before or after all findings had no such commit and use the first one overall. Rate is pattern findings per 10 PRs that the review bots commented on. This shows correlation over time, not cause: the code, the team and the reviewer all changed too. Rows flagged small sample are only suggestive.\n`;
   const path = join(outDir(repo), "measure.md");
   writeFileSync(path, md);
   console.log(rows.length ? table : "No instruction file change matched a pattern.");
@@ -97,7 +102,7 @@ export async function runMeasure(repo: string, opts: Opts, deps: Partial<Deps> =
   if (failed) throw failed.reason;
 }
 
-function measureRows(db: DatabaseSync, repo: string): MeasureRow[] {
+function measureRows(db: DatabaseSync, repo: string, reviewers?: Reviewer[]): MeasureRow[] {
   // Normalized again on read for rows stored before dates were kept in UTC.
   const events = (db.prepare(
     `SELECT e.pattern_id, p.name, e.commit_oid, e.committed_at FROM rule_events e
@@ -106,31 +111,39 @@ function measureRows(db: DatabaseSync, repo: string): MeasureRow[] {
   ).all(repo) as { pattern_id: string; name: string; commit_oid: string; committed_at: string }[])
     .map((e) => ({ ...e, committed_at: new Date(e.committed_at).toISOString() }))
     .sort((a, b) => a.committed_at.localeCompare(b.committed_at));
+  const [inReviewers, ids] = reviewerIn("f.reviewer", reviewers);
   const findings = db.prepare(
     `SELECT f.created_at, a.pattern_id FROM findings f
      LEFT JOIN assignments a ON a.comment_id = f.comment_id
-     WHERE f.repo = ? AND f.reviewer = 'coderabbit'`,
-  ).all(repo) as { created_at: string; pattern_id: string | null }[];
-  // The rate's denominator counts every PR CodeRabbit commented on, not only PRs it left findings on.
+     WHERE f.repo = ? AND ${inReviewers}`,
+  ).all(repo, ...ids) as { created_at: string; pattern_id: string | null }[];
+  // The rate's denominator counts every PR a selected bot commented on, not only PRs it left findings on.
+  const logins = reviewerLogins(reviewers);
+  const byBot = `c.author IN (${logins.map(() => "?").join(", ")})`;
   const reviewed = (db.prepare(
     `SELECT p.created_at FROM prs p WHERE p.repo = ? AND (
-       EXISTS (SELECT 1 FROM comments c WHERE c.repo = p.repo AND c.pr = p.number AND c.author IN ${CODERABBIT})
-       OR EXISTS (SELECT 1 FROM pr_comments c WHERE c.repo = p.repo AND c.pr = p.number AND c.author IN ${CODERABBIT}))`,
-  ).all(repo) as { created_at: string }[]).map((p) => Date.parse(p.created_at));
+       EXISTS (SELECT 1 FROM comments c WHERE c.repo = p.repo AND c.pr = p.number AND ${byBot})
+       OR EXISTS (SELECT 1 FROM pr_comments c WHERE c.repo = p.repo AND c.pr = p.number AND ${byBot}))`,
+  ).all(repo, ...logins, ...logins) as { created_at: string }[]).map((p) => Date.parse(p.created_at));
   const times = findings.map((f) => Date.parse(f.created_at));
   const first = times.reduce((a, b) => Math.min(a, b), Infinity);
   const last = times.reduce((a, b) => Math.max(a, b), -Infinity);
 
   const rows: MeasureRow[] = [];
-  const done = new Set<string>();
-  for (const e of events) {
-    if (done.has(e.pattern_id)) continue;
-    done.add(e.pattern_id);
+  for (const id of new Set(events.map((e) => e.pattern_id))) {
+    const mine = events.filter((e) => e.pattern_id === id);
+    const seen = findings.flatMap((f, i) => (f.pattern_id === id ? [times[i]] : []));
+    // A rule added before the pattern was ever found, or after it stopped, says nothing about its effect.
+    const inRange = mine.find((e) => {
+      const t = Date.parse(e.committed_at);
+      return seen.some((s) => s <= t) && seen.some((s) => s >= t);
+    });
+    const e = inRange ?? mine[0];
     const at = Date.parse(e.committed_at);
     const span = Math.min(at - first, last - at, MAX_DAYS * DAY);
     const row: MeasureRow = {
       pattern: e.name, commit: e.commit_oid.slice(0, 7), date: e.committed_at.slice(0, 10),
-      days: 0, before: null, after: null, change: null, small: true,
+      days: 0, before: null, after: null, change: null, small: true, outside: !inRange,
     };
     if (span > 0) {
       // Before is [D - span, D), after is [D, D + span]; both ends closed so the first and last findings count.
@@ -159,7 +172,7 @@ function renderTable(rows: MeasureRow[]): string {
     "| Pattern | Rule commit | Window | Before (findings / PRs / rate) | After (findings / PRs / rate) | Change | Flag |",
     "| --- | --- | --- | --- | --- | --- | --- |",
     ...rows.map((r) =>
-      `| ${r.pattern.replaceAll("|", "\\|")} | ${r.commit} (${r.date}) | ${r.days ? `${r.days} days each side` : "no findings on both sides"} | ${win(r.before)} | ${win(r.after)} | ${r.change === null ? "n/a" : `${r.change > 0 ? "+" : ""}${r.change.toFixed(0)}%`} | ${r.small ? "small sample" : ""} |`,
+      `| ${r.pattern.replaceAll("|", "\\|")} | ${r.commit} (${r.date}) | ${r.days ? `${r.days} days each side` : "no findings on both sides"} | ${win(r.before)} | ${win(r.after)} | ${r.change === null ? "n/a" : `${r.change > 0 ? "+" : ""}${r.change.toFixed(0)}%`} | ${[r.small && "small sample", r.outside && "rule before or after all findings"].filter(Boolean).join(", ")} |`,
     ),
   ];
   return lines.join("\n");

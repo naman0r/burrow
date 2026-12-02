@@ -26,3 +26,12 @@ test("rejects numeric options that are not finite and non-negative", () => {
   }
   assert.equal(cli("--top=0", "--jev-cap=0.5").status, 0);
 });
+
+test("--reviewer takes known review bot ids only", () => {
+  for (const v of ["nope", "coderabbit,nope", ""]) {
+    const r = cli(`--reviewer=${v}`);
+    assert.equal(r.status, 1, v);
+    assert.match(r.stderr, new RegExp(`--reviewer takes a comma separated list of: coderabbit, codex, .*\\. Got "${v}"\\.`));
+  }
+  assert.equal(cli("--reviewer=coderabbit, greptile").status, 0);
+});

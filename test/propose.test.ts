@@ -39,8 +39,8 @@ test("drafts rules and writes proposals.md", async () => {
     prompts.push(prompt);
     schemas.push(schema);
     return (prompts.length === 1
-      ? { rule: "Drop async results when a newer request started.", target: "CLAUDE.md", section: "Rules", covering_rule: "- Cancel stale requests.", coderabbit_path_instruction: { path: "src/a/**", instructions: "Flag stale writes." } }
-      : { rule: "Check for null first.", target: "CLAUDE.md", section: "Safety", covering_rule: "", coderabbit_path_instruction: null }) as T;
+      ? { rule: "Drop async results when a newer request started.", target: "CLAUDE.md", section: "Rules", covering_rule: "- Cancel stale requests.", reviewer_instruction: { path: "src/a/**", instructions: "Flag stale writes." } }
+      : { rule: "Check for null first.", target: "CLAUDE.md", section: "Safety", covering_rule: "", reviewer_instruction: null }) as T;
   };
 
   await runPropose("o/r", { jevCap: 1, codexCap: 5, top: 5 }, { db, decide, codexJson, git });
@@ -68,7 +68,8 @@ test("drafts rules and writes proposals.md", async () => {
   assert.match(md, /````markdown\nDrop async results when a newer request started\.\n````/);
   assert.match(md, /- path: "src\/a\/\*\*"\n      instructions: \|\n        Flag stale writes\./);
   assert.match(md, /Fix rate unknown/);
-  assert.equal(md.match(/\.coderabbit\.yaml snippet/g)?.length, 1);
+  assert.equal(md.match(/Optional CodeRabbit review rule \(\.coderabbit\.yaml\):/g)?.length, 1);
+  assert.match(md, /## Review bot config\n\nThe existing review bot config files \(none found\) were read as context only\. Merge these entries into them by hand\./);
 });
 
 test("targets AGENTS.md when no instruction file exists", async () => {
@@ -80,7 +81,53 @@ test("targets AGENTS.md when no instruction file exists", async () => {
     db,
     git: { ensureClone: async () => "", defaultBranch: () => "main", showFile: () => null },
     decide: async () => ({ coverage: { type: "choice", choice: "not", confidence: 1, probabilities: {} } }),
-    codexJson: async <T>(_p: string, s: object) => (schemas.push(s), { rule: "r", target: "AGENTS.md", section: "s", covering_rule: "", coderabbit_path_instruction: null } as T),
+    codexJson: async <T>(_p: string, s: object) => (schemas.push(s), { rule: "r", target: "AGENTS.md", section: "s", covering_rule: "", reviewer_instruction: null } as T),
   });
   assert.deepEqual(schemas[0].properties.target.enum, ["AGENTS.md"]);
+});
+
+test("drafts reviewer rules for each bot with a large share and merges them per glob", async () => {
+  const db = openDb(":memory:");
+  const ins = db.prepare("INSERT INTO findings (comment_id, repo, pr, reviewer, title, path, created_at) VALUES (?, 'o/m', ?, ?, 't', 'src/a/x.ts', '2026-01-01')");
+  const bots = ["coderabbit", "coderabbit", "coderabbit", "coderabbit", "coderabbit", "coderabbit", "codex", "codex", "codex", "greptile"];
+  bots.forEach((r, i) => ins.run(i + 1, i + 1, r));
+  db.exec(`INSERT INTO patterns VALUES ('o/m', 'P01', 'a', 'da'), ('o/m', 'P02', 'b', 'db'), ('o/m', 'P03', 'c', 'dc');
+    INSERT INTO assignments VALUES (1, 'o/m', 'P01', 0.9), (2, 'o/m', 'P01', 0.9), (3, 'o/m', 'P01', 0.9), (4, 'o/m', 'P02', 0.9), (5, 'o/m', 'P02', 0.9), (6, 'o/m', 'P03', 0.9);`);
+  const asked: string[] = [];
+  const files: Record<string, string> = { ".coderabbit.yaml": "reviews:\n  profile: chill\n" };
+  const prompts: string[] = [];
+  const scoped = [{ path: "src/a/**", instructions: "Flag stale writes." }, { path: "src/a/**", instructions: "Flag null use." }, { path: "lib/**", instructions: "Check bounds." }];
+  await runPropose("o/m", { jevCap: 1, codexCap: 5, top: 5 }, {
+    db,
+    git: { ensureClone: async () => "", defaultBranch: () => "main", showFile: (_d: string, _r: string, p: string) => (asked.push(p), files[p] ?? null) },
+    decide: async () => ({ coverage: { type: "choice", choice: "not", confidence: 1, probabilities: {} } }),
+    codexJson: async <T>(prompt: string) => (prompts.push(prompt), { rule: "r", target: "AGENTS.md", section: "s", covering_rule: "", reviewer_instruction: scoped[prompts.length - 1] } as T),
+  });
+  assert.deepEqual(asked, ["AGENTS.md", "CLAUDE.md", ".coderabbit.yaml"]);
+  assert.match(prompts[0], /=== \.coderabbit\.yaml ===\nreviews:\n  profile: chill/);
+
+  const md = readFileSync(join(outDir("o/m"), "proposals.md"), "utf8");
+  assert.equal(md.match(/Optional CodeRabbit review rule \(\.coderabbit\.yaml\):/g)?.length, 3);
+  assert.equal(md.match(/Optional Codex review rule \(AGENTS\.md\):/g)?.length, 3);
+  assert.doesNotMatch(md, /Greptile/);
+  const config = md.slice(md.indexOf("## Review bot config"));
+  assert.match(config, /config files \(\.coderabbit\.yaml\) were read as context only\. Merge these entries into them by hand\./);
+  assert.match(config, /### CodeRabbit \(\.coderabbit\.yaml\)\n\n````yaml\nreviews:\n  path_instructions:\n    - path: "src\/a\/\*\*"\n      instructions: \|\n        Flag stale writes\.\n        Flag null use\.\n    - path: "lib\/\*\*"\n      instructions: \|\n        Check bounds\.\n````/);
+  assert.equal(config.match(/reviews:/g)?.length, 1);
+  assert.match(config, /### Codex \(AGENTS\.md\)\n\n````markdown\n/);
+  assert.equal(config.match(/src\/a\/\*\*/g)?.length, 2, "one entry per glob for each of the two bots");
+});
+
+test("a repo with no instruction files is never reported as covered", async () => {
+  const db = openDb(":memory:");
+  db.exec(`
+    INSERT INTO findings (comment_id, repo, pr, reviewer, severity, title, path, created_at) VALUES
+      (21, 'n/r', 1, 'greptile', 'P1', 'Stale write', 'src/x.ts', '2026-02-01T00:00:00Z');
+    INSERT INTO patterns VALUES ('n/r', 'P01', 'stale async write', 'async result applied after newer state');
+    INSERT INTO assignments VALUES (21, 'n/r', 'P01', 0.9);`);
+  const git = { ensureClone: async () => "/fake.git", defaultBranch: () => "main", showFile: () => null };
+  const decide = async () => assert.fail("Jev should not be asked about coverage with no instruction files");
+  const codexJson = async <T>() => ({ rule: "Drop stale results.", target: "AGENTS.md", section: "Rules", covering_rule: "", reviewer_instruction: null }) as T;
+  await runPropose("n/r", { jevCap: 1, codexCap: 5, top: 5 }, { db, decide, codexJson, git });
+  assert.equal((db.prepare("SELECT coverage FROM proposals WHERE repo = 'n/r'").get() as any).coverage, "not");
 });

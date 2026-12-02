@@ -1,40 +1,47 @@
 import type { DatabaseSync } from "node:sqlite";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { openDb, outDir } from "./db.ts";
-import type { PatternScore } from "./types.ts";
+import { openDb, outDir, reviewerIn } from "./db.ts";
+import { REVIEWERS } from "./reviewers.ts";
+import type { Opts, PatternScore, Reviewer } from "./types.ts";
 
 type Deps = { db: DatabaseSync; scorePatterns: (db: DatabaseSync, repo: string) => PatternScore[] };
 
 const pct = (n: number, of: number) => `${of ? Math.round((n / of) * 100) : 0}%`;
 const cell = (s: string) => s.replaceAll("|", "\\|");
 
-export async function runReport(repo: string, deps: Partial<Deps> = {}): Promise<void> {
+export async function runReport(repo: string, opts: Pick<Opts, "reviewers"> = {}, deps: Partial<Deps> = {}): Promise<void> {
   const db = deps.db ?? openDb();
   // Loaded lazily so the report still works on a checkout without the patterns step.
   const scorePatterns = deps.scorePatterns ?? (await import("./patterns.ts")).scorePatterns;
   const dir = outDir(repo);
   const all = <T>(sql: string) => db.prepare(sql).all(repo) as T[];
+  const [inReviewers, ids] = reviewerIn("f.reviewer", opts.reviewers);
+  const selected = <T>(sql: string) => db.prepare(sql).all(repo, ...ids) as T[];
   const out = [`# Burrow report for ${repo}`];
 
-  const total = (db.prepare("SELECT COUNT(*) AS n FROM findings WHERE repo = ?").get(repo) as { n: number }).n;
+  const perReviewer = selected<{ reviewer: Reviewer; n: number }>(
+    `SELECT reviewer, COUNT(*) AS n FROM findings f WHERE repo = ? AND ${inReviewers} GROUP BY reviewer ORDER BY n DESC, reviewer`,
+  );
+  const total = perReviewer.reduce((s, r) => s + r.n, 0);
   if (total) {
     const prs = (db.prepare("SELECT COUNT(*) AS n FROM prs WHERE repo = ?").get(repo) as { n: number }).n;
-    const range = db.prepare("SELECT MIN(created_at) AS lo, MAX(created_at) AS hi FROM findings WHERE repo = ?").get(repo) as { lo: string; hi: string };
+    const [range] = selected<{ lo: string; hi: string }>(
+      `SELECT MIN(created_at) AS lo, MAX(created_at) AS hi FROM findings f WHERE repo = ? AND ${inReviewers}`,
+    );
     const lines = [
       "## Overview",
       "",
       `${prs} PRs. ${total} findings from ${range.lo.slice(0, 10)} to ${range.hi.slice(0, 10)}.`,
       "",
-      ...all<{ reviewer: string; n: number }>("SELECT reviewer, COUNT(*) AS n FROM findings WHERE repo = ? GROUP BY reviewer ORDER BY n DESC")
-        .map((r) => `- ${r.reviewer}: ${r.n}`),
+      ...perReviewer.map((r) => `- ${REVIEWERS[r.reviewer].name}: ${r.n}`),
     ];
     for (const col of ["severity", "category"]) {
-      const split = all<{ v: string | null; n: number }>(
-        `SELECT ${col} AS v, COUNT(*) AS n FROM findings WHERE repo = ? AND reviewer = 'coderabbit' GROUP BY ${col} ORDER BY n DESC`,
-      );
-      const cr = split.reduce((s, r) => s + r.n, 0);
-      if (cr) lines.push("", `CodeRabbit ${col}: ${split.map((r) => `${r.v ?? "none"} ${r.n} (${pct(r.n, cr)})`).join(", ")}.`);
+      for (const { reviewer, n } of perReviewer) {
+        const split = db.prepare(`SELECT ${col} AS v, COUNT(*) AS n FROM findings WHERE repo = ? AND reviewer = ? GROUP BY ${col} ORDER BY n DESC`)
+          .all(repo, reviewer) as { v: string | null; n: number }[];
+        lines.push("", `${REVIEWERS[reviewer].name} ${col}: ${split.map((r) => `${r.v ?? "none"} ${r.n} (${pct(r.n, n)})`).join(", ")}.`);
+      }
     }
     out.push(lines.join("\n"));
   }
@@ -67,15 +74,14 @@ export async function runReport(repo: string, deps: Partial<Deps> = {}): Promise
 
   const scores = scorePatterns(db, repo).slice(0, 15);
   if (scores.length) {
-    const assigned = (db.prepare(
-      `SELECT COUNT(*) AS n FROM assignments a JOIN patterns p ON p.repo = a.repo AND p.id = a.pattern_id WHERE a.repo = ?`,
-    ).get(repo) as { n: number }).n;
-    // Only CodeRabbit findings are grouped into patterns.
-    const grouped = (db.prepare("SELECT COUNT(*) AS n FROM findings WHERE repo = ? AND reviewer = 'coderabbit'").get(repo) as { n: number }).n;
+    const [{ n: assigned }] = selected<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM assignments a JOIN patterns p ON p.repo = a.repo AND p.id = a.pattern_id
+       JOIN findings f ON f.comment_id = a.comment_id WHERE a.repo = ? AND ${inReviewers}`,
+    );
     out.push([
       "## Recurring patterns",
       "",
-      `${assigned} of ${grouped} CodeRabbit findings (${pct(assigned, grouped)}) belong to a pattern.`,
+      `${assigned} of ${total} review bot findings (${pct(assigned, total)}) belong to a pattern.`,
       "",
       "| Pattern | Findings | PRs | First seen | Last seen | Major share | Fix rate | Top dirs |",
       "| --- | --- | --- | --- | --- | --- | --- | --- |",

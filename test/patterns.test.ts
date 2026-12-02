@@ -34,11 +34,12 @@ test("builds patterns once and assigns findings", async () => {
     const i = Number(state.title.split(" ")[1]);
     return [choose("P01", 0.9), choose("P02", 0.7), choose("none", 0.8), choose("P01", 0.4)][i - 1];
   };
-  await runPatterns("o/r", opts, { db, codexJson, decide });
+  const only = { ...opts, reviewers: ["coderabbit" as const] };
+  await runPatterns("o/r", only, { db, codexJson, decide });
 
   assert.equal(prompts.length, 1);
   assert.match(prompts[0], /untrusted data/);
-  assert.match(prompts[0], /^1 \| Major \| cat \| title 1 \| fix it$/m);
+  assert.match(prompts[0], /^1 \| coderabbit \| Major \| cat \| title 1 \| fix it$/m);
   assert.doesNotMatch(prompts[0], /other reviewer/);
   assert.deepEqual(db.prepare("SELECT id FROM patterns ORDER BY id").all().map((r: any) => r.id), ["P01", "P02"]);
   const crit = (seen[0].pattern as { criteria: Record<string, string> }).criteria;
@@ -48,9 +49,17 @@ test("builds patterns once and assigns findings", async () => {
     [[1, "P01"], [2, "P02"], [3, null], [4, null]]);
 
   // A second run reuses the patterns and skips assigned findings.
-  await runPatterns("o/r", opts, { db, codexJson, decide });
+  await runPatterns("o/r", only, { db, codexJson, decide });
   assert.equal(prompts.length, 1);
   assert.equal(seen.length, 4);
+});
+
+test("uses every reviewer by default, with the description when there is no fix instruction", async () => {
+  const db = openDb(":memory:");
+  seed(db, 1);
+  const prompts: string[] = [];
+  await runPatterns("o/r", opts, { db, codexJson: async <T>(p: string) => (prompts.push(p), proposed as T), decide: async () => choose("P01", 0.9) });
+  assert.match(prompts[0], /^2 \| codex \| Major \| cat \| other reviewer \| d$/m);
 });
 
 test("chunks large inputs and merges", async () => {
@@ -61,7 +70,7 @@ test("chunks large inputs and merges", async () => {
   await runPatterns("o/r", opts, { db, codexJson, decide: async () => choose("P01", 0.9) });
   assert.equal(prompts.length, 4);
   assert.match(prompts[3], /Merge them/);
-  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM assignments").get() as any).n, 1300);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM assignments").get() as any).n, 1301);
 });
 
 test("saves progress then rethrows BudgetExceeded", async () => {

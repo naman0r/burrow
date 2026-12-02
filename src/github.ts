@@ -22,6 +22,7 @@ export type Thread = {
   originalLine: number | null;
   isResolved: boolean;
   isOutdated: boolean;
+  resolvedBy: { login: string } | null;
   comments: Page<Comment>;
 };
 
@@ -45,7 +46,7 @@ const PAGE_INFO = "pageInfo { hasNextPage endCursor }";
 const COMMENT = "databaseId author { login } body createdAt url commit { oid } originalCommit { oid } replyTo { databaseId }";
 const COMMENTS = (after = "") => `comments(first: 100${after}) { ${PAGE_INFO} nodes { ${COMMENT} } }`;
 const THREADS = (after = "") =>
-  `reviewThreads(first: 50${after}) { ${PAGE_INFO} nodes { id path line originalLine isResolved isOutdated ${COMMENTS()} } }`;
+  `reviewThreads(first: 50${after}) { ${PAGE_INFO} nodes { id path line originalLine isResolved isOutdated resolvedBy { login } ${COMMENTS()} } }`;
 const COMMITS = (after = "") => `commits(first: 100${after}) { ${PAGE_INFO} nodes { commit { oid committedDate } } }`;
 const PR_COMMENTS = (after = "") => `comments(first: 50${after}) { ${PAGE_INFO} nodes { id author { login } body createdAt } }`;
 const REVIEWS = (after = "") => `reviews(first: 50${after}) { ${PAGE_INFO} nodes { id author { login } body submittedAt } }`;

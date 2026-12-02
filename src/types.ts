@@ -2,7 +2,9 @@ export type Outcome = "fixed" | "disputed" | "deferred" | "ignored" | "supersede
 
 export const OUTCOMES: Outcome[] = ["fixed", "disputed", "deferred", "ignored", "superseded", "unknown"];
 
-export type Reviewer = "coderabbit" | "codex";
+export type Reviewer =
+  | "coderabbit" | "codex" | "greptile" | "cursor" | "gemini" | "copilot"
+  | "graphite" | "claude" | "sourcery" | "qodo" | "ellipsis";
 
 export type ParsedFinding = {
   format: "v1" | "legacy";
@@ -47,4 +49,4 @@ export type PatternScore = Pattern & {
   rank: number;
 };
 
-export type Opts ={ jevCap: number; codexCap: number; top: number };
+export type Opts ={ jevCap: number; codexCap: number; top: number; reviewers?: Reviewer[] };

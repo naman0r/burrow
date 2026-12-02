@@ -71,6 +71,6 @@ export async function runDemo(): Promise<void> {
       return `\n## ${s.id}: ${s.name}\n\n${s.definition}\n\n${s.findings} findings across ${s.prs} PRs. Coverage: ${r.coverage}.\n\n\`\`\`markdown\n${r.rule}\n\`\`\``;
     }),
   ].join("\n") + "\n");
-  await runReport(DEMO_REPO, { db, scorePatterns });
-  console.log(`\nThis is made-up example data. Run \`burrow analyze owner/repo\` on a real repository that uses CodeRabbit.`);
+  await runReport(DEMO_REPO, {}, { db, scorePatterns });
+  console.log(`\nThis is made-up example data. Run \`burrow analyze owner/repo\` on a repository reviewed by an AI review bot.`);
 }

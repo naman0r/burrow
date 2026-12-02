@@ -2,7 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import { openDb } from "./db.ts";
 import { defaultBranch, ensureClone } from "./git.ts";
 import { fetchPrs, type Pr } from "./github.ts";
-import { parseFinding, reviewerOf } from "./parse.ts";
+import { parseFinding } from "./parse.ts";
+import { reviewerOf } from "./reviewers.ts";
 
 export async function collect(repo: string, { full = false } = {}): Promise<void> {
   const db = openDb();
@@ -44,7 +45,7 @@ export async function collect(repo: string, { full = false } = {}): Promise<void
 export function storePrs(db: DatabaseSync, repo: string, prs: Pr[]): void {
   const pr = db.prepare("INSERT OR REPLACE INTO prs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
   const commit = db.prepare("INSERT OR REPLACE INTO commits VALUES (?, ?, ?, ?)");
-  const thread = db.prepare("INSERT OR REPLACE INTO threads VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+  const thread = db.prepare("INSERT OR REPLACE INTO threads VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
   const comment = db.prepare("INSERT OR REPLACE INTO comments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
   const finding = db.prepare("INSERT OR REPLACE INTO findings VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
   const prComment = db.prepare("INSERT OR REPLACE INTO pr_comments VALUES (?, ?, ?, ?, ?, ?, ?)");
@@ -65,7 +66,9 @@ export function storePrs(db: DatabaseSync, repo: string, prs: Pr[]): void {
         if (r.body.trim()) prComment.run(r.id, repo, p.number, r.author?.login ?? null, r.body, r.submittedAt, "review");
       }
       for (const t of p.reviewThreads.nodes) {
-        thread.run(t.id, repo, p.number, t.path, t.line, t.originalLine, Number(t.isResolved), Number(t.isOutdated));
+        thread.run(
+          t.id, repo, p.number, t.path, t.line, t.originalLine, Number(t.isResolved), Number(t.isOutdated), t.resolvedBy?.login ?? null,
+        );
         for (const c of t.comments.nodes) {
           const author = c.author?.login ?? null;
           const replyTo = c.replyTo?.databaseId ?? null;

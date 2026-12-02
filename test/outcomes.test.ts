@@ -7,7 +7,7 @@ import { runOutcomes } from "../src/outcomes.ts";
 const opts = { jevCap: 1, codexCap: 1, top: 1 };
 
 type F = {
-  id: number; addressed?: string; resolved?: number; outdated?: number; state?: string;
+  id: number; addressed?: string; resolved?: number; outdated?: number; state?: string; resolvedBy?: string; reviewer?: string;
   replies?: [string, string][]; prComments?: [string, string, string][];
 };
 
@@ -15,10 +15,10 @@ function seed(fs: F[]) {
   const db = openDb(":memory:");
   for (const f of fs) {
     db.prepare("INSERT INTO prs (repo, number, author, state, head_oid) VALUES ('o/r', ?, 'alice', ?, 'head')").run(f.id, f.state ?? "MERGED");
-    db.prepare("INSERT INTO threads VALUES (?, 'o/r', ?, 'a.ts', 10, 10, ?, ?)").run(`t${f.id}`, f.id, f.resolved ?? 0, f.outdated ?? 0);
+    db.prepare("INSERT INTO threads VALUES (?, 'o/r', ?, 'a.ts', 10, 10, ?, ?, ?)").run(`t${f.id}`, f.id, f.resolved ?? 0, f.outdated ?? 0, f.resolvedBy ?? null);
     db.prepare("INSERT INTO comments (id, repo, pr, thread_id, author, body, original_commit_oid) VALUES (?, 'o/r', ?, ?, 'coderabbitai', 'x', 'base')").run(f.id, f.id, `t${f.id}`);
-    db.prepare("INSERT INTO findings (comment_id, repo, pr, thread_id, reviewer, title, description, addressed_commit, path, line, created_at) VALUES (?, 'o/r', ?, ?, 'coderabbit', 'Null check', 'Guard the value', ?, 'a.ts', 10, '2026-01-10T00:00:00Z')")
-      .run(f.id, f.id, `t${f.id}`, f.addressed ?? null);
+    db.prepare("INSERT INTO findings (comment_id, repo, pr, thread_id, reviewer, title, description, addressed_commit, path, line, created_at) VALUES (?, 'o/r', ?, ?, ?, 'Null check', 'Guard the value', ?, 'a.ts', 10, '2026-01-10T00:00:00Z')")
+      .run(f.id, f.id, `t${f.id}`, f.reviewer ?? "coderabbit", f.addressed ?? null);
     (f.replies ?? []).forEach(([author, body], i) =>
       db.prepare("INSERT INTO comments (id, repo, pr, thread_id, author, body, reply_to) VALUES (?, 'o/r', ?, ?, ?, ?, ?)").run(f.id * 100 + i, f.id, `t${f.id}`, author, body, f.id));
     (f.prComments ?? []).forEach(([author, body, at], i) =>
@@ -86,6 +86,39 @@ test("applies rules in order and asks Jev only when needed", async () => {
   await runOutcomes("o/r", { ...opts, fresh: true }, { db, decide, git });
   assert.equal(states.length, 9, "fresh decides every finding again");
   assert.equal(outcomes(db)[3], "ignored/rule:silent");
+});
+
+const noGit = { ensureClone: async () => "/g", changedNear: () => false, diffNear: () => null };
+const choice = (c: string) => ({ outcome: { type: "choice" as const, choice: c, confidence: 0.9, probabilities: {} } });
+
+test("a thread its own reviewer resolved is fixed, unless the reviewer replied first", async () => {
+  const db = seed([
+    { id: 1, resolved: 1, resolvedBy: "coderabbitai" },
+    { id: 2, resolved: 1, resolvedBy: "coderabbitai[bot]", replies: [["coderabbitai[bot]", "You're right, I'll withdraw this one."]] },
+    { id: 3, resolved: 1, resolvedBy: "chatgpt-codex-connector" },
+    { id: 4, resolved: 1, resolvedBy: "coderabbitai", state: "OPEN", replies: [["coderabbitai", "y".repeat(1200)]] },
+  ]);
+  const states: any[] = [];
+  const decide = async (state: any, qs: any) => {
+    states.push(state);
+    assert.doesNotMatch(qs.outcome.instructions, /withdraw this one/);
+    assert.match(qs.outcome.instructions, /withdraws its own finding in reviewer_replies counts as disputed/);
+    return choice(state.reviewer_replies?.[0]?.includes("withdraw") ? "disputed" : "fixed");
+  };
+  await runOutcomes("o/r", opts, { db, decide, git: noGit });
+  assert.deepEqual(outcomes(db), { 1: "fixed/rule:reviewer-resolved", 2: "disputed/jev", 3: "fixed/jev", 4: "fixed/jev" });
+  assert.equal((db.prepare("SELECT confidence FROM outcomes WHERE comment_id = 1").get() as any).confidence, 0.85);
+  const s2 = states.find((s) => s.reviewer_replies?.[0]?.includes("withdraw"));
+  assert.deepEqual(s2.reviewer_replies, ["You're right, I'll withdraw this one."]);
+  assert.deepEqual(s2.replies, []);
+  assert.equal(states.find((s) => s.reviewer_replies?.[0]?.startsWith("y")).reviewer_replies[0].length, 1000);
+  assert.equal(states.filter((s) => "reviewer_replies" in s).length, 2, "only self-resolved threads carry reviewer replies");
+});
+
+test("decides only the selected reviewers' findings", async () => {
+  const db = seed([{ id: 1 }, { id: 2, reviewer: "codex" }]);
+  await runOutcomes("o/r", { ...opts, reviewers: ["codex"] }, { db, decide: async () => choice("fixed"), git: noGit });
+  assert.deepEqual(outcomes(db), { 2: "ignored/rule:silent" });
 });
 
 test("keeps the latest 5 human PR comments, each cut to 1,500 chars", async () => {

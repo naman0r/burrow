@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdtempSync, rmSync, unlinkSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -126,7 +127,7 @@ const pr = (number: number, updatedAt: string, threads: Pr["reviewThreads"]): Pr
 });
 
 const thread = (id: string, comments: ReturnType<typeof page<ReturnType<typeof comment>>>) => ({
-  id, path: "src/a.ts", line: null, originalLine: 7, isResolved: true, isOutdated: false, comments,
+  id, path: "src/a.ts", line: null, originalLine: 7, isResolved: true, isOutdated: false, resolvedBy: { login: "coderabbitai" }, comments,
 });
 
 function fakeFetch(handler: (query: string, vars: Record<string, unknown>) => unknown) {
@@ -179,6 +180,7 @@ test("storePrs upserts without duplicates", { skip: !existsSync(new URL("../src/
   assert.equal(n("SELECT COUNT(*) AS n FROM prs"), 1);
   assert.equal(n("SELECT COUNT(*) AS n FROM commits"), 1);
   assert.equal(n("SELECT COUNT(*) AS n FROM threads"), 1);
+  assert.equal((db.prepare("SELECT resolved_by FROM threads").get() as { resolved_by: string }).resolved_by, "coderabbitai");
   assert.equal(n("SELECT COUNT(*) AS n FROM comments"), 2);
   assert.deepEqual(
     db.prepare("SELECT id, pr, author, body, created_at, kind FROM pr_comments ORDER BY id").all().map((r) => ({ ...r })),
@@ -199,4 +201,18 @@ test("storePrs clears a refetched PR's outcomes except addressed ones", { skip: 
       (3, 'o/r', 'disputed', 'jev', 0.9, ''), (4, 'x/y', 'disputed', 'jev', 0.9, '');`);
   storePrs(db, "o/r", [pr(5, "2026-03-01T00:00:00Z", page([]))]);
   assert.deepEqual(db.prepare("SELECT comment_id FROM outcomes ORDER BY comment_id").all().map((r: any) => r.comment_id), [2, 3, 4]);
+});
+
+test("openDb adds resolved_by to a threads table created without it", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "burrow-db-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "old.db");
+  const old = new DatabaseSync(path);
+  old.exec(`CREATE TABLE threads (id TEXT PRIMARY KEY, repo TEXT, pr INTEGER, path TEXT, line INTEGER, original_line INTEGER,
+    is_resolved INTEGER, is_outdated INTEGER); INSERT INTO threads VALUES ('T1', 'o/r', 1, 'a.ts', 1, 1, 1, 0);`);
+  old.close();
+  const db = openDb(path);
+  assert.deepEqual({ ...db.prepare("SELECT id, resolved_by FROM threads").get() }, { id: "T1", resolved_by: null });
+  db.close();
+  openDb(path).close();
 });

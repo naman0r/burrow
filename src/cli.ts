@@ -1,17 +1,21 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { existsSync } from "node:fs";
+import { REVIEWERS } from "./reviewers.ts";
+import type { Reviewer } from "./types.ts";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
 
-const USAGE = `burrow: turn recurring review findings into rules your coding agents follow
+const IDS = Object.keys(REVIEWERS) as Reviewer[];
+
+const USAGE = `burrow: turn recurring review bot findings into rules your coding agents follow
 
 Usage: burrow <command> <owner/repo> [options]
 
 Commands:
   collect    Pull PRs, review threads and commits from GitHub
-  outcomes   Decide what happened to each finding
-  patterns   Group findings into recurring patterns
+  outcomes   Decide what happened to each review bot finding
+  patterns   Group review bot findings into recurring patterns
   propose    Draft AGENTS.md rules for the top patterns
   measure    Compare pattern rates before and after instruction file changes
   report     Write report.md
@@ -24,6 +28,8 @@ Options:
   --jev-cap <usd>      Stop when Jev spend reaches this (default 3)
   --codex-cap <calls>  Stop after this many Codex calls (default 40)
   --top <n>            Patterns to draft rules for (default 15)
+  --reviewer <ids>     Only use findings from these review bots, comma separated (default all):
+                       ${IDS.join(", ")}
   --full               collect: refetch every PR instead of stopping at the first unchanged one
   --fresh              outcomes: delete this repo's outcomes and decide them all again
   -h, --help
@@ -35,6 +41,7 @@ const { values, positionals } = parseArgs({
     "jev-cap": { type: "string", default: "3" },
     "codex-cap": { type: "string", default: "40" },
     top: { type: "string", default: "15" },
+    reviewer: { type: "string" },
     full: { type: "boolean" },
     fresh: { type: "boolean" },
     help: { type: "boolean", short: "h" },
@@ -64,7 +71,12 @@ const num = (flag: "jev-cap" | "codex-cap" | "top") => {
   }
   return n;
 };
-const opts = { jevCap: num("jev-cap"), codexCap: num("codex-cap"), top: num("top") };
+const reviewers = values.reviewer?.split(",").map((r) => r.trim()) as Reviewer[] | undefined;
+if (reviewers && !reviewers.every((r) => IDS.includes(r))) {
+  console.error(`--reviewer takes a comma separated list of: ${IDS.join(", ")}. Got "${values.reviewer}".`);
+  process.exit(1);
+}
+const opts = { jevCap: num("jev-cap"), codexCap: num("codex-cap"), top: num("top"), reviewers };
 
 const commands: Record<string, () => Promise<unknown>> = {
   collect: async () => (await import("./collect.ts")).collect(repo, { full: values.full }),
@@ -72,7 +84,7 @@ const commands: Record<string, () => Promise<unknown>> = {
   patterns: async () => (await import("./patterns.ts")).runPatterns(repo, opts),
   propose: async () => (await import("./propose.ts")).runPropose(repo, opts),
   measure: async () => (await import("./measure.ts")).runMeasure(repo, opts),
-  report: async () => (await import("./report.ts")).runReport(repo),
+  report: async () => (await import("./report.ts")).runReport(repo, opts),
   sample: async () => (await import("./evaluate.ts")).runSample(repo),
   eval: async () => (await import("./evaluate.ts")).runEval(repo),
   analyze: async () => {

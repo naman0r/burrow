@@ -90,7 +90,7 @@ const deps = (db: ReturnType<typeof seed>, h: typeof history) => ({
   decide: async () => ({ p0: { type: "noul", noul: 0.95 }, p1: { type: "noul", noul: 0 } }) as any,
 });
 
-test("counts every PR CodeRabbit commented on, by PR creation date", async () => {
+test("counts every PR a review bot commented on, by PR creation date", async () => {
   const db = seed();
   const pr = db.prepare("INSERT INTO prs (repo, number, created_at) VALUES (?, ?, ?)");
   const note = db.prepare("INSERT INTO pr_comments VALUES (?, ?, ?, ?, 'made-up summary', ?, 'review')");
@@ -116,4 +116,20 @@ test("stores commit dates in UTC and takes the earliest instant, not the earlies
   const stored = db.prepare("SELECT commit_oid, committed_at FROM rule_events WHERE pattern_id = 'p1' ORDER BY commit_oid").all() as any[];
   assert.deepEqual(stored.map((r) => r.committed_at), ["2025-04-12T04:00:00.000Z", "2025-04-12T01:00:00.000Z"]);
   assert.match(readFileSync(join(outDir(REPO), "measure.md"), "utf8"), /\| Missing null check \| ddddddd \(2025-04-12\) \|/);
+});
+
+test("dates a pattern by its first rule inside the pattern's findings, flagging rules outside them", async () => {
+  const early = { oid: "e".repeat(40), date: day(10), file: ".coderabbit.yaml", added: "Check for null." };
+  const db = seed();
+  let specs: string[] = [];
+  await runMeasure(REPO, opts, { ...deps(db, [early, history[0]]), fileHistory: (_g: string, _r: string, p: string[]) => ((specs = p), [early, history[0]]) });
+  let md = readFileSync(join(outDir(REPO), "measure.md"), "utf8");
+  assert.match(md, /\| Missing null check \| aaaaaaa \(2025-04-11\) \| 57 days each side \|.*\|  \|$/m);
+  for (const f of [".coderabbit.yaml", ".github/instructions/*.instructions.md", "REVIEW.md", "*AGENTS.md"]) assert.ok(specs.includes(f), f);
+  assert.ok(!specs.some((f) => f.includes("<")));
+  assert.equal(new Set(specs).size, specs.length);
+
+  await runMeasure(REPO, opts, deps(seed(), [early]));
+  md = readFileSync(join(outDir(REPO), "measure.md"), "utf8");
+  assert.match(md, /\| Missing null check \| eeeeeee \(2025-01-11\) \| no findings on both sides \|.*\| small sample, rule before or after all findings \|/);
 });

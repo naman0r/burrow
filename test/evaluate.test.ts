@@ -12,7 +12,7 @@ function seed() {
   for (let id = 1; id <= 120; id++) {
     const source = id <= 5 ? "jev" : sources[id % 2];
     db.prepare("INSERT INTO prs (repo, number, state, head_oid) VALUES ('o/r', ?, 'MERGED', 'head') ON CONFLICT DO NOTHING").run(id % 7);
-    db.prepare("INSERT INTO threads VALUES (?, 'o/r', ?, 'a.ts', 3, 3, 1, 0)").run(`t${id}`, id % 7);
+    db.prepare("INSERT INTO threads VALUES (?, 'o/r', ?, 'a.ts', 3, 3, 1, 0, NULL)").run(`t${id}`, id % 7);
     db.prepare("INSERT INTO comments (id, repo, pr, thread_id, author, body, original_commit_oid, url) VALUES (?, 'o/r', ?, ?, 'coderabbitai', 'x', 'base', ?)").run(id, id % 7, `t${id}`, `https://example.test/c/${id}`);
     db.prepare("INSERT INTO comments (id, repo, pr, thread_id, author, body, reply_to) VALUES (?, 'o/r', ?, ?, 'alice', 'made-up reply', ?)").run(1000 + id, id % 7, `t${id}`, id);
     db.prepare("INSERT INTO findings (comment_id, repo, pr, thread_id, reviewer, title, description, path, line) VALUES (?, 'o/r', ?, ?, 'coderabbit', 'Title', 'Desc', 'a.ts', 3)").run(id, id % 7, `t${id}`);
