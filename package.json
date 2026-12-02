@@ -1,6 +1,6 @@
 {
   "name": "@naman0r/burrow",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Turn the code review findings that keep coming back into rules your coding agents follow.",
   "license": "MIT",
   "type": "module",
