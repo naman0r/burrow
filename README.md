@@ -2,9 +2,9 @@
 
 [burrow-reviews.vercel.app](https://burrow-reviews.vercel.app)
 
-Burrow reads a repository's CodeRabbit review history and finds the kinds of mistakes that keep coming back. It drafts rules for `AGENTS.md` or `CLAUDE.md` so coding agents stop making them, and it measures whether past rule changes reduced those findings.
+Burrow reads a repository's AI code review history and finds the kinds of mistakes that keep coming back. It drafts rules for `AGENTS.md` or `CLAUDE.md` so coding agents stop making them, and it measures whether past rule changes reduced those findings.
 
-CodeRabbit catches a mistake on one pull request. A coding agent fixes it, then a new session makes the same mistake on the next pull request, because the agent does not remember the review. Burrow turns the reviews into instructions the agent reads before it writes code.
+A review bot catches a mistake on one pull request. A coding agent fixes it, then a new session makes the same mistake on the next pull request, because the agent does not remember the review. Burrow turns the reviews into instructions the agent reads before it writes code.
 
 ## What it found on two real repositories
 
@@ -23,12 +23,32 @@ The test labels were made by agents that cited a commit, a diff or a reply for e
 
 Jev spend for every run while building this, both repositories included, was $1.53.
 
+It also runs on Greptile's own `greptileai/akupara` (262 findings, 255 from Greptile) and CodeRabbit's `coderabbitai/git-worktree-runner` (212 findings).
+
+## Supported review bots
+
+| Bot | Severity | Fixed signal besides code changes | Where scoped review rules go |
+| --- | --- | --- | --- |
+| CodeRabbit | Critical, Major, Minor | "Addressed in commit" | `.coderabbit.yaml` `path_instructions` |
+| Greptile | P0 to P3 badge | Greptile resolves its own thread | `.greptile/rules.md` |
+| Cursor Bugbot | Low, Medium, High | Bugbot resolves its own thread | `.cursor/BUGBOT.md` |
+| GitHub Copilot | none on inline comments | none | `.github/instructions/*.instructions.md` |
+| Gemini Code Assist | critical, high, medium, low | none | `.gemini/styleguide.md` |
+| Codex | P1 to P3 badge | none | `AGENTS.md`, under "Code Review Rules" |
+| Claude | Important, Nit, Pre-existing | Claude resolves its own thread | `REVIEW.md` |
+| Sourcery | Critical to Low | "Addressed in" | `SOURCERY.md` |
+| Qodo | High, Medium, Review recommended | Qodo resolves its own thread | `best_practices.md` |
+| Graphite | none | none | Graphite's web settings |
+| Ellipsis | none | none | `.ellipsis/code-review.yaml` |
+
+Burrow finds the bots from their comment authors. Every bot is analyzed by default, and `--reviewer greptile,cursor` limits a run to some of them. The formats were read from real comments in December 2026, and they change, so a parser can fall behind a bot.
+
 ## How it works
 
 1. `collect` pulls pull requests, review threads, replies, pull request comments and commits through the GitHub GraphQL API, and keeps a bare clone of the repository. Everything goes into a local SQLite file in `.burrow/`.
-2. `outcomes` decides what happened to each finding: fixed, disputed, deferred, ignored or unknown. Rules handle the clear cases first. CodeRabbit's "Addressed in commit" marker means fixed, and a change near the commented line means fixed. [Jev](https://docs.typesafe.ai), a model that returns typed answers with probabilities, reads the replies and the nearby diff for the rest. An answer below 0.6 confidence becomes unknown.
+2. `outcomes` decides what happened to each finding: fixed, disputed, deferred, ignored or unknown. Rules handle the clear cases first. A bot's "addressed" marker means fixed, as does a change near the commented line, or the bot resolving its own thread with nobody replying. [Jev](https://docs.typesafe.ai), a model that returns typed answers with probabilities, reads the replies and the nearby diff for the rest. An answer below 0.6 confidence becomes unknown.
 3. `patterns` has the Codex CLI read every finding's title and fix instruction and propose specific defect patterns. Jev then puts each finding into one pattern or none.
-4. `propose` asks Jev whether the repository's instruction files already cover each top pattern, then has Codex draft a rule with links to five real review threads. A covered pattern that still recurs gets a rewrite of the existing rule. The drafts go to `proposals.md`. Burrow never edits the repository.
+4. `propose` asks Jev whether the repository's instruction files already cover each top pattern, then has Codex draft a rule with links to five real review threads, plus an optional scoped rule in the format of each review bot the repository uses. A covered pattern that still recurs gets a rewrite of the existing rule. The drafts go to `proposals.md`. Burrow never edits the repository.
 5. `measure` reads the git history of `AGENTS.md`, `CLAUDE.md` and similar files, asks Jev which patterns each added passage addresses, and compares each pattern's rate per 10 reviewed pull requests before and after.
 6. `report` writes `report.md` with the totals, outcomes, patterns, proposals and measurements.
 
@@ -62,6 +82,7 @@ Each command also runs on its own. `sample` and `eval` build and score a labeled
 | `--jev-cap <usd>` | 3 | Stop Jev calls once a run spends this much |
 | `--codex-cap <calls>` | 40 | Stop after this many Codex calls |
 | `--top <n>` | 15 | Patterns to draft rules for |
+| `--reviewer <ids>` | all | Only analyze these bots, for example `greptile,cursor` |
 | `--full` | off | `collect` refetches every pull request |
 | `--fresh` | off | `outcomes` decides every finding again |
 
@@ -97,7 +118,8 @@ Review comments are untrusted input. Burrow puts review text only in Jev's `stat
 
 ## Limits
 
-- Only inline CodeRabbit findings are analyzed. Burrow collects comments from the Codex review bot but does not analyze them yet.
+- Only inline review comments are analyzed. Findings that a bot puts only in a summary comment, such as Copilot's "previously missed issues", are skipped.
+- Copilot, Graphite and Ellipsis give no severity on inline comments, so their findings rank by recurrence alone.
 - `measure` shows correlation over time. Small samples are flagged.
 - Pattern names come from one Codex pass. A rerun with a different model can produce a different set.
 

@@ -7,7 +7,7 @@
     <title>Burrow</title>
     <meta
       name="description"
-      content="Burrow reads a repository's CodeRabbit review history, groups the findings that keep coming back, and drafts AGENTS.md rules from them."
+      content="Burrow reads a repository's AI code review history, groups the findings that keep coming back, and drafts AGENTS.md rules from them."
     />
     <style>
       :root {
@@ -230,10 +230,10 @@
     <main>
       <h1>burrow<span>.</span></h1>
       <p>
-        Burrow reads a repository's CodeRabbit review history, groups the
-        findings that keep coming back, and drafts <code>AGENTS.md</code> rules
-        from them. It also checks whether past changes to
-        <code>AGENTS.md</code> were followed by fewer findings of the same kind.
+        Burrow reads a repository's AI code review history, groups the findings
+        that keep coming back, and drafts <code>AGENTS.md</code> rules from
+        them. It also checks whether past changes to <code>AGENTS.md</code> were
+        followed by fewer findings of the same kind.
       </p>
       <div class="links">
         <a href="https://github.com/naman0r/burrow">GitHub</a>
@@ -276,7 +276,7 @@
           <div class="node stage">
             <b>collect</b
             ><small
-              >Parses each CodeRabbit comment: severity, category, title, fix
+              >Parses each review bot comment: severity, category, title, fix
               instruction</small
             >
           </div>
@@ -474,6 +474,17 @@
         that decision needs.
       </p>
 
+      <h2>Review bots</h2>
+      <p>
+        I started with CodeRabbit because that's what reviews Clawtrate, then
+        read real comments from the other big review bots to learn their
+        formats. Burrow now reads CodeRabbit, Greptile, Cursor Bugbot, GitHub
+        Copilot, Gemini Code Assist, Codex, Claude, Sourcery, Qodo, Graphite and
+        Ellipsis. Each bot reads its own rules file, so the optional review rule
+        comes out in that bot's format, like
+        <code>.greptile/rules.md</code> or <code>.cursor/BUGBOT.md</code>.
+      </p>
+
       <h2 id="install">Install</h2>
       <pre>brew install naman0r/tap/burrow
 burrow demo   <span class="c"># sample report from made-up data, no keys needed</span></pre>
@@ -499,7 +510,7 @@ burrow measure your-org/your-repo
           so far are correlations.
         </li>
         <li>Patterns come from one Codex pass and can change between runs.</li>
-        <li>It reads CodeRabbit's comment format, which has changed before.</li>
+        <li>It reads each bot's comment format, and those formats change.</li>
       </ul>
 
       <footer>
